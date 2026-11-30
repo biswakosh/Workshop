@@ -1,0 +1,12 @@
+{
+  "name": "workshop-cms",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Workshop Open Source CMS in Python with WordPress Theme & Plugin Compatibility",
+  "scripts": {
+    "dev": "python3 manage.py runserver 0.0.0.0:3000",
+    "start": "python3 manage.py runserver 0.0.0.0:3000",
+    "build": "python3 -m compileall -q manage.py ws_config.py ws_config_sample.py ws_settings.py ws_load.py ws_blog_header.py ws_index.py ws_activate.py ws_signup.py ws_login.py ws_comments_post.py ws_cron.py ws_links_opml.py ws_mail.py ws_trackback.py ws_xmlrpc.py workshop ws_includes ws_compat ws_admin",
+    "lint": "python3 -m py_compile manage.py ws_config.py ws_config_sample.py ws_settings.py ws_load.py ws_blog_header.py ws_index.py ws_activate.py ws_signup.py ws_login.py ws_comments_post.py ws_cron.py ws_links_opml.py ws_mail.py ws_trackback.py ws_xmlrpc.py workshop/settings.py workshop/urls.py workshop/wsgi.py workshop/server.py ws_includes/db.py ws_includes/hooks.py ws_includes/auth.py ws_includes/formatting.py ws_includes/query.py ws_includes/rest_api/__init__.py ws_includes/seed.py ws_compat/php_bridge.py ws_compat/theme_engine.py ws_compat/plugin_engine.py ws_admin/views.py ws_admin/views_extra.py ws_admin/templates.py"
+  }
+}

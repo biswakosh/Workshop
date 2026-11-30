@@ -1,0 +1,33 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/theme.json",
+  "version": 3,
+  "settings": {
+    "layout": {
+      "contentSize": "740px",
+      "wideSize": "1180px"
+    },
+    "color": {
+      "palette": [
+        { "slug": "base", "color": "#FFFFFF", "name": "Base" },
+        { "slug": "contrast", "color": "#0F172A", "name": "Contrast" },
+        { "slug": "accent-1", "color": "#B45309", "name": "Workshop Amber" },
+        { "slug": "accent-2", "color": "#1E293B", "name": "Workshop Slate" }
+      ]
+    },
+    "typography": {
+      "fontFamilies": [
+        { "slug": "heading", "name": "Plus Jakarta Sans", "fontFamily": "'Plus Jakarta Sans', system-ui, sans-serif" },
+        { "slug": "body", "name": "DM Sans", "fontFamily": "'DM Sans', system-ui, sans-serif" }
+      ]
+    }
+  },
+  "styles": {
+    "color": {
+      "background": "#FFFFFF",
+      "text": "#0F172A"
+    },
+    "typography": {
+      "fontFamily": "'DM Sans', system-ui, sans-serif"
+    }
+  }
+}

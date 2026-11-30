@@ -1,0 +1,5 @@
+/* Workshop Admin RTL Stylesheet: common-rtl.css */
+[dir='rtl'] .ws-main { direction: rtl; }
+/* Workshop Admin Common Utilities */
+.ws-wrap { max-width: 1360px; margin: 0 auto; }
+.ws-hidden { display: none !important; }

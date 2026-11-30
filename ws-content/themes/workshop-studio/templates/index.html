@@ -1,0 +1,26 @@
+<!-- wp:template-part {"slug":"header"} /-->
+
+<main class="wp-block-group" style="padding-top:2rem;">
+  <!-- wp:query {"query":{"perPage":10,"postType":"post"}} -->
+  <div class="wp-block-query alignwide">
+    <!-- wp:post-template -->
+      <article>
+        <div style="display:flex;align-items:center;gap:10px;font-size:0.85rem;opacity:0.7;margin-bottom:0.4rem;">
+          <!-- wp:post-date /-->
+          <span>·</span>
+          <!-- wp:post-author-name /-->
+        </div>
+        <!-- wp:post-title {"level":2,"isLink":true} /-->
+        <!-- wp:post-excerpt /-->
+      </article>
+    <!-- /wp:post-template -->
+    <!-- wp:query-no-results -->
+      <p>Nothing matched your query. Try another search below:</p>
+      <!-- wp:search /-->
+    <!-- /wp:query-no-results -->
+    <!-- wp:query-pagination /-->
+  </div>
+  <!-- /wp:query -->
+</main>
+
+<!-- wp:template-part {"slug":"footer"} /-->

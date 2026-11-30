@@ -1,0 +1,3 @@
+/* Workshop Admin Core Stylesheet */
+:root { --ws-accent: #b45309; --ws-ink: #0f172a; --ws-surface: #ffffff; --ws-bg: #f8fafc; }
+body.ws-admin { background: var(--ws-bg); color: var(--ws-ink); font-family: 'DM Sans', system-ui, sans-serif; }

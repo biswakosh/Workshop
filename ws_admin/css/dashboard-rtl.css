@@ -1,0 +1,4 @@
+/* Workshop Admin RTL Stylesheet: dashboard-rtl.css */
+[dir='rtl'] .ws-main { direction: rtl; }
+/* Workshop Dashboard Widgets */
+.ws-dashboard-widgets { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
