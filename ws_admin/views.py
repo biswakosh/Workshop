@@ -737,17 +737,25 @@ def _view_dashboard(user: dict[str, Any], notice: str, error: str) -> str:
       </div>
     </div>
 
-    <div class="ws-card" style="margin-bottom:20px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:20px;">
-      <div style="max-width:640px;">
-        <h2 style="font-size:20px;margin-bottom:6px;">Welcome to Workshop CMS</h2>
-        <p style="margin:0 0 14px;color:#475569;">An open-source Python publishing engine with full WordPress Block Theme, Classic PHP Theme, WXR XML, and Plugin compatibility.</p>
-        <div style="display:flex;flex-wrap:wrap;gap:10px;">
-          <a href="/ws-admin/customize" class="ws-btn ws-btn-dark">Customize Your Site</a>
-          <a href="/ws-admin/themes" class="ws-btn">Manage Themes ({len(list_themes())})</a>
-          <a href="/ws-admin/plugins" class="ws-btn">Manage Plugins ({active_plugins_cnt} active)</a>
+    <div class="ws-card" style="margin-bottom:20px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:20px;background:linear-gradient(135deg,#ffffff 0%,#f0fdf4 100%);border-left:4px solid #0284c7;">
+      <div style="display:flex;align-items:center;gap:20px;max-width:640px;">
+        <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop Shield Logo" style="width:76px;height:76px;object-fit:contain;flex-shrink:0;filter:drop-shadow(0 4px 12px rgba(2,132,199,0.35));" />
+        <div>
+          <h2 style="font-size:20px;margin-bottom:6px;">Welcome to Workshop CMS</h2>
+          <p style="margin:0 0 10px;color:#475569;">An open-source Python publishing engine with full WordPress Block Theme, Classic PHP Theme, WXR XML, and Plugin compatibility.</p>
+          <div style="margin-bottom:12px;font-size:13px;color:#0f172a;background:rgba(2,132,199,0.08);padding:6px 10px;border-radius:6px;display:inline-block;">
+            <strong>Admin Access URL:</strong> <a href="/ws-admin/" class="mono" style="color:#0284c7;text-decoration:none;font-weight:600;">/ws-admin/</a> (Login: <a href="/ws-login" class="mono" style="color:#0284c7;text-decoration:none;">/ws-login</a>)
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;">
+            <a href="/ws-admin/customize" class="ws-btn ws-btn-dark">Customize Your Site</a>
+            <a href="/ws-admin/themes" class="ws-btn">Manage Themes ({len(list_themes())})</a>
+            <a href="/ws-admin/plugins" class="ws-btn">Manage Plugins ({active_plugins_cnt} active)</a>
+          </div>
         </div>
       </div>
-      <img src="/ws-content/uploads/workshop-banner.jpg" alt="Workshop CMS" style="width:240px;height:135px;object-fit:cover;border-radius:8px;border:1px solid #e2e8f0;" />
+      <div style="display:flex;align-items:center;gap:16px;">
+        <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop MS" style="width:100px;height:100px;object-fit:contain;filter:drop-shadow(0 0 16px rgba(56,189,248,0.45));" />
+      </div>
     </div>
 
     <div class="ws-grid-4" style="margin-bottom:20px;">
@@ -1780,7 +1788,7 @@ def _view_about(user: dict[str, Any], notice: str, error: str) -> str:
     <div class="ws-page-header"><h1 class="ws-page-title">About Workshop {ws_config.WS_VERSION}</h1></div>
     <div class="ws-card" style="max-width:860px;">
       <div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap;margin-bottom:18px;">
-        <img src="/ws-content/uploads/workshop-logo.jpg" alt="Workshop CMS" style="width:72px;height:72px;border-radius:10px;object-fit:cover;" />
+        <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop CMS" style="width:72px;height:72px;object-fit:contain;filter:drop-shadow(0 0 12px rgba(56,189,248,0.5));" />
         <div>
           <h2 style="margin:0 0 4px;">Workshop Open-Source CMS</h2>
           <p class="ws-muted" style="margin:0;">Python {platform.python_version()} · Django-style MVC/MTV Architecture · WordPress {ws_config.WS_COMPAT_WP_VERSION} Theme &amp; Plugin Bridge</p>

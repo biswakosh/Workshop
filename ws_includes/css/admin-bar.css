@@ -1,0 +1,17 @@
+/* Workshop Frontend Admin Bar Styles (`ws_includes/css/admin-bar.css`) */
+#wsadminbar {
+  direction: ltr;
+  color: #f8fafc;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+  line-height: 32px;
+  height: 32px;
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  z-index: 99999;
+  background: #0f172a;
+}
+#wsadminbar a { color: #e2e8f0; text-decoration: none; padding: 0 10px; }
+#wsadminbar a:hover { color: #fbbf24; }

@@ -133,6 +133,7 @@ def render_admin_shell(
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{esc_html(page_title)} ‹ {esc_html(site_title)} — Workshop Admin</title>
+  <link rel="icon" type="image/png" href="/public/assets/aistudio/workshop_ms_8a71a585.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -410,9 +411,9 @@ def render_admin_shell(
 <body>
   <header class="ws-topbar">
     <div style="display:flex;align-items:center;gap:10px;">
-      <a href="/ws-admin/" style="display:flex;align-items:center;gap:8px;font-weight:700;font-family:'Plus Jakarta Sans',sans-serif;padding-left:2px;">
-        <img src="/ws-content/uploads/workshop-logo.jpg" alt="Workshop" style="width:24px;height:24px;border-radius:4px;object-fit:cover;" />
-        <span>Workshop</span>
+      <a href="/ws-admin/" style="display:flex;align-items:center;gap:9px;font-weight:700;font-family:'Plus Jakarta Sans',sans-serif;padding-left:2px;">
+        <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop" style="width:28px;height:28px;object-fit:contain;filter:drop-shadow(0 0 8px rgba(56,189,248,0.6));" />
+        <span style="font-size:15px;letter-spacing:-0.01em;">Workshop</span>
       </a>
       <a href="/" target="_blank" rel="noopener">Visit Site ↗</a>
       <a href="/ws-admin/post-new">+ New Post</a>
@@ -572,7 +573,7 @@ def render_login_page(
 <body>
   <div class="login-box">
     <div style="text-align:center;">
-      <img src="/ws-content/uploads/workshop-logo.jpg" alt="Workshop CMS" style="width:64px;height:64px;border-radius:10px;object-fit:cover;margin:0 auto;" />
+      <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop CMS" style="width:76px;height:76px;object-fit:contain;filter:drop-shadow(0 0 12px rgba(56,189,248,0.5));margin:0 auto 4px;" />
       <h1>Sign in to {esc_html(site_title)}</h1>
       <p style="margin:0 0 18px;font-size:13px;color:#64748b;">Workshop CMS Administration</p>
     </div>

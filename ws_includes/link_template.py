@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import quote
 from ws_includes.class_ws_post import WS_Post
 from ws_includes.db import get_option
+from ws_includes.formatting import esc_html
 from ws_includes.hooks import apply_filters
 from ws_includes.post import get_post
 

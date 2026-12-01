@@ -107,7 +107,46 @@ def dispatch_request(
                     return 200, ctype or "application/octet-stream", target.read_bytes(), {"Cache-Control": "public, max-age=3600"}
                 return 404, "text/plain", b"Admin asset not found", {}
 
-    # 2. Root documentation & license static files
+    # 1c. Core Includes static assets (/ws-includes/css/*, /ws-includes/js/*, /ws-includes/images/* + /wp-includes/* aliases)
+    for prefix in ("/ws-includes/", "/wp-includes/"):
+        if path.startswith(prefix):
+            rel_inc = path[len(prefix):]
+            if rel_inc.startswith(("css/", "js/", "images/")):
+                inc_root = (ws_config.BASE_DIR / "ws_includes").resolve()
+                mapped = rel_inc.replace("wp-embed", "ws-embed").replace("wp-api-fetch", "ws-api-fetch")
+                target = (inc_root / mapped).resolve()
+                if str(target).startswith(str(inc_root)) and target.is_file():
+                    ctype, _ = mimetypes.guess_type(str(target))
+                    if str(target).endswith(".svg"):
+                        ctype = "image/svg+xml"
+                    elif str(target).endswith(".css"):
+                        ctype = "text/css; charset=utf-8"
+                    elif str(target).endswith(".js"):
+                        ctype = "application/javascript; charset=utf-8"
+                    return 200, ctype or "application/octet-stream", target.read_bytes(), {"Cache-Control": "public, max-age=3600"}
+                return 404, "text/plain", b"Includes asset not found", {}
+
+    # 1d. Workspace public/assets (/assets/* and /public/*)
+    if path.startswith("/assets/") or path.startswith("/public/"):
+        pub_root = (ws_config.BASE_DIR / "public").resolve()
+        if path.startswith("/public/"):
+            rel_pub = path[len("/public/"):]
+            target = (pub_root / rel_pub).resolve()
+        else:
+            rel_asset = path[len("/assets/"):]
+            target = (pub_root / "assets" / rel_asset).resolve()
+            if not target.is_file():
+                target = (ws_config.BASE_DIR / "assets" / rel_asset).resolve()
+        if target.is_file() and (str(target).startswith(str(pub_root)) or str(target).startswith(str(ws_config.BASE_DIR.resolve()))):
+            ctype, _ = mimetypes.guess_type(str(target))
+            return 200, ctype or "application/octet-stream", target.read_bytes(), {"Cache-Control": "public, max-age=3600"}
+        return 404, "text/plain", b"Asset not found", {}
+
+    # 2. Root documentation & license static files & favicons
+    if path in ("/favicon.ico", "/favicon.png"):
+        fav = (ws_config.BASE_DIR / "public" / path.lstrip("/")).resolve()
+        if fav.is_file():
+            return 200, "image/png" if path.endswith(".png") else "image/x-icon", fav.read_bytes(), {"Cache-Control": "public, max-age=3600"}
     if path in ("/readme.html", "/license.txt"):
         target = (ws_config.BASE_DIR / path.lstrip("/")).resolve()
         if target.is_file():

@@ -73,6 +73,24 @@ def add_action(hook: str, callback: Callable, priority: int = 10) -> None:
     registry.actions[hook].sort(key=lambda item: item[0])
 
 
+def remove_action(hook: str, callback: Callable, priority: int = 10) -> bool:
+    if hook not in registry.actions:
+        return False
+    before = len(registry.actions[hook])
+    registry.actions[hook] = [(p, cb) for p, cb in registry.actions[hook] if cb != callback]
+    return len(registry.actions[hook]) < before
+
+
+def has_action(hook: str, callback: Callable | None = None) -> bool | int:
+    items = registry.actions.get(hook, [])
+    if callback is None:
+        return bool(items)
+    for p, cb in items:
+        if cb == callback:
+            return p
+    return False
+
+
 def do_action(hook: str, *args: Any, **kwargs: Any) -> list[Any]:
     results = []
     targets = [hook]
@@ -93,6 +111,24 @@ def do_action(hook: str, *args: Any, **kwargs: Any) -> list[Any]:
 def add_filter(hook: str, callback: Callable, priority: int = 10) -> None:
     registry.filters[hook].append((priority, callback))
     registry.filters[hook].sort(key=lambda item: item[0])
+
+
+def remove_filter(hook: str, callback: Callable, priority: int = 10) -> bool:
+    if hook not in registry.filters:
+        return False
+    before = len(registry.filters[hook])
+    registry.filters[hook] = [(p, cb) for p, cb in registry.filters[hook] if cb != callback]
+    return len(registry.filters[hook]) < before
+
+
+def has_filter(hook: str, callback: Callable | None = None) -> bool | int:
+    items = registry.filters.get(hook, [])
+    if callback is None:
+        return bool(items)
+    for p, cb in items:
+        if cb == callback:
+            return p
+    return False
 
 
 def apply_filters(hook: str, value: Any, *args: Any, **kwargs: Any) -> Any:
@@ -158,12 +194,12 @@ def register_sidebar(args: dict[str, str]) -> None:
         registry.sidebars.append(args)
 
 
-def ws_enqueue_style(handle: str, src: str, deps: list[str] | None = None) -> None:
+def ws_enqueue_style(handle: str, src: str = "", deps: list[str] | None = None, ver: str | bool = False, media: str = "all") -> None:
     if not any(s["handle"] == handle for s in registry.enqueued_styles):
-        registry.enqueued_styles.append({"handle": handle, "src": src})
+        registry.enqueued_styles.append({"handle": handle, "src": src, "media": media})
 
 
-def ws_enqueue_script(handle: str, src: str, deps: list[str] | None = None, in_footer: bool = False) -> None:
+def ws_enqueue_script(handle: str, src: str = "", deps: list[str] | None = None, ver: str | bool = False, in_footer: bool = False) -> None:
     if not any(s["handle"] == handle for s in registry.enqueued_scripts):
         registry.enqueued_scripts.append({"handle": handle, "src": src, "in_footer": str(in_footer)})
 
@@ -249,6 +285,14 @@ def ws_schedule_event(hook: str, recurrence: str = "hourly") -> None:
         now_ts = int(time.time())
         interval = 86400 if recurrence == "daily" else 3600
         events.append({"hook": hook, "recurrence": recurrence, "next_run": now_ts + interval, "last_run": 0})
+        update_option("ws_cron", events)
+
+
+def ws_schedule_cron(hook: str, interval_seconds: int = 3600, recurrence: str = "hourly") -> None:
+    events = ws_get_scheduled_events()
+    if not any(e.get("hook") == hook for e in events):
+        now_ts = int(time.time())
+        events.append({"hook": hook, "recurrence": recurrence, "interval": interval_seconds, "next_run": now_ts + interval_seconds, "last_run": 0})
         update_option("ws_cron", events)
 
 

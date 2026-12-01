@@ -84,3 +84,9 @@ def delete_post_meta(post_id: int, meta_key: str, meta_value: Any = "") -> bool:
 def add_post_meta(post_id: int, meta_key: str, meta_value: Any, unique: bool = False) -> bool:
     _update_post_meta(post_id, meta_key, meta_value)
     return True
+
+
+def is_protected_meta(meta_key: str, meta_type: str = "") -> bool:
+    """Determine whether a meta key is considered protected (prefixed with _)."""
+    return bool(meta_key and meta_key.startswith("_"))
+

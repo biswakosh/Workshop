@@ -1,0 +1,16 @@
+/* Workshop Block Library Core Styles (`ws_includes/css/dist/block-library/style.css`) */
+.ws-block-group, .wp-block-group { box-sizing: border-box; }
+.ws-block-columns, .wp-block-columns { display: flex; flex-wrap: wrap; gap: 1.5rem; }
+.ws-block-column, .wp-block-column { flex: 1 1 0%; min-width: 0; }
+.ws-block-button__link, .wp-block-button__link {
+  display: inline-block;
+  padding: 0.65rem 1.25rem;
+  border-radius: 6px;
+  text-decoration: none;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ws-block-separator, .wp-block-separator { border: none; border-top: 1px solid rgba(15, 23, 42, 0.15); margin: 1.5rem 0; }
+.aligncenter { text-align: center; margin-left: auto; margin-right: auto; }
+.alignwide { max-width: 1120px; margin-left: auto; margin-right: auto; }
+.alignfull { width: 100%; max-width: 100%; }

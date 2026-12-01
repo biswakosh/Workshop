@@ -1,0 +1,16 @@
+/* Workshop Core Dashicons & UI Utility Styles (`ws_includes/css/dashicons.css`) */
+.dashicons, .dashicons-before:before {
+  display: inline-block;
+  line-height: 1;
+  font-weight: 400;
+  font-style: normal;
+  text-decoration: inherit;
+  text-transform: none;
+  text-rendering: auto;
+  -webkit-font-smoothing: antialiased;
+  width: 20px;
+  height: 20px;
+  font-size: 20px;
+  vertical-align: top;
+  text-align: center;
+}

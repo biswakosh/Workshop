@@ -1,0 +1,7 @@
+/* Workshop Visual Editor Core Styles (`ws_includes/css/editor.css`) */
+.ws-editor-area, .wp-editor-area {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  line-height: 1.6;
+}

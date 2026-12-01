@@ -165,3 +165,9 @@ def get_post_field(field: str, post: int | WS_Post | dict[str, Any] | None = Non
     """Retrieve data from a post field based on Post ID or object."""
     p = get_post(post)
     return getattr(p, field, None) if p else None
+
+
+ws_insert_post = wp_insert_post
+ws_update_post = wp_update_post
+ws_delete_post = wp_delete_post
+

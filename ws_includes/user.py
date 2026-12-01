@@ -155,3 +155,27 @@ def delete_user_meta(user_id: int, meta_key: str, meta_value: Any = "") -> bool:
 def add_user_meta(user_id: int, meta_key: str, meta_value: Any, unique: bool = False) -> bool:
     _update_user_meta(user_id, meta_key, meta_value)
     return True
+
+
+def get_users(args: dict[str, Any] | None = None) -> list[WS_User]:
+    """Retrieve list of users matching optional query args."""
+    args = args or {}
+    p = ws_config.WS_TABLE_PREFIX
+    role = args.get("role", "")
+    search = args.get("search", "")
+    number = int(args.get("number", 50))
+    where = ["1=1"]
+    params: list[Any] = []
+    if role:
+        where.append("user_role = ?")
+        params.append(role)
+    if search:
+        where.append("(user_login LIKE ? OR display_name LIKE ? OR user_email LIKE ?)")
+        like = f"%{search}%"
+        params.extend([like, like, like])
+    rows = wsdb.query(
+        f"SELECT * FROM {p}users WHERE {' AND '.join(where)} ORDER BY ID ASC LIMIT ?",
+        tuple(params) + (number,),
+    )
+    return [WS_User(r) for r in rows]
+

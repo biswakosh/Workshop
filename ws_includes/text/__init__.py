@@ -1,9 +1,5 @@
-"""
-Workshop Text Diff Utilities (`ws_includes/text/__init__.py`).
-Python equivalent of WordPress Text diff subsystems.
-"""
+"""Workshop Text Processing Package (`ws_includes/text/__init__.py`)."""
+from ws_includes.text.diff import Text_Diff, ws_text_diff
+from ws_includes.text.exception import Text_Exception
 
-import difflib
-
-
-fn_diff = difflib
+__all__ = ["Text_Diff", "ws_text_diff", "Text_Exception"]
