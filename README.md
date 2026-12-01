@@ -16,8 +16,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/biswakosh/Workshop-IT">GitHub Repository</a> ·
-  <a href="https://github.com/biswakosh/Workshop-IT/issues">Report an Issue</a>
+  <a href="https://github.com/biswakosh/Workshop">GitHub Repository</a> ·
+  <a href="https://github.com/biswakosh/Workshop/issues">Report an Issue</a>
 </p>
 
 ---
@@ -185,8 +185,8 @@ Please check the repository for its current `LICENSE` file and licensing terms b
 
 ## Project Links
 
-- **Repository:** https://github.com/biswakosh/Workshop-IT
-- **Issues:** https://github.com/biswakosh/Workshop-IT/issues
+- **Repository:** https://github.com/biswakosh/Workshop
+- **Issues:** https://github.com/biswakosh/Workshop/issues
 
 ---
 
