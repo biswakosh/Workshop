@@ -1,0 +1,11 @@
+{
+  "engine": "sqlite",
+  "host": "127.0.0.1",
+  "port": 0,
+  "database": "workshop",
+  "user": "",
+  "password": "",
+  "ssl": false,
+  "sqlite_path": "/app/applet/ws-content/workshop.db",
+  "prefix": "ws_"
+}

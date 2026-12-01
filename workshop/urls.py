@@ -19,6 +19,7 @@ from ws_comments_post import handle_comments_post
 from ws_cron import handle_cron
 from ws_includes.auth import authenticate_rest_header, get_user_by_session
 from ws_includes.db import get_option
+from ws_includes.formatting import esc_html
 from ws_includes.query import WS_Query
 from ws_includes.rest_api import handle_rest_request
 from ws_index import render_index
@@ -73,13 +74,23 @@ def dispatch_request(
         or (query.get("ws_sid") if isinstance(query.get("ws_sid"), str) else None)
         or (form.get("ws_sid") if isinstance(form.get("ws_sid"), str) else None)
     )
-    current_user = get_user_by_session(session_id)
+    try:
+        current_user = get_user_by_session(session_id)
+    except Exception:
+        current_user = None
     if current_user and session_id:
         current_user["_session_id"] = session_id
 
     # 0. Enterprise Cybersecurity & WAF Inspection
     from ws_admin.includes.class_ws_security import WorkshopSecurityEngine
-    ok, err_msg = WorkshopSecurityEngine.inspect_request(path, query, form, req_headers or {})
+    is_admin_user = bool(current_user and current_user.get("user_role") == "administrator")
+    ok, err_msg = WorkshopSecurityEngine.inspect_request(
+        path,
+        query,
+        form,
+        req_headers or {},
+        is_authenticated_admin=is_admin_user,
+    )
     if not ok:
         return 403, "text/html; charset=utf-8", f"""
         <!DOCTYPE html>
@@ -172,6 +183,11 @@ def dispatch_request(
             return 200, ctype, target.read_bytes(), {}
 
     # 3. REST API (/ws-json/* and /wp-json/*)
+    if path.startswith("/ws-json/app/v1") or path.startswith("/wp-json/app/v1"):
+        from ws_compat.framework_bridge import handle_baas_api
+        status, payload = handle_baas_api(method, path, query, json_body or form, current_user, req_headers)
+        return status, "application/json; charset=utf-8", json.dumps(payload), {}
+
     if path.startswith("/ws-json") or path.startswith("/wp-json"):
         rest_user = current_user
         if not rest_user and req_headers:
@@ -180,6 +196,13 @@ def dispatch_request(
                 rest_user = authenticate_rest_header(auth_h)
         status, payload = handle_rest_request(method, path, query, json_body or form, rest_user)
         return status, "application/json; charset=utf-8", json.dumps(payload), {}
+
+    # 3b. Mounted Multi-Framework Applications (/apps/<slug>/*)
+    if path == "/apps" or path.startswith("/apps/"):
+        if path == "/apps" or path == "/apps/":
+            return 302, "text/html", "", {"Location": "/ws-admin/app-studio"}
+        from ws_compat.framework_bridge import dispatch_mounted_app
+        return dispatch_mounted_app(method, path, query, form, json_body, current_user)
 
     # 4. Workshop Root Modules (cron, opml, mail, trackback, xmlrpc, sitemap, robots)
     if path in ("/ws-cron", "/ws-cron.php", "/wp-cron.php"):
@@ -228,10 +251,10 @@ def dispatch_request(
             return handle_load_scripts(query)
         if clean_admin in ("/ws-admin/install", "/ws-admin/install.php"):
             from ws_admin.install import handle_install
-            return handle_install(current_user)
+            return handle_install(method, query, form, files, current_user)
         if clean_admin in ("/ws-admin/setup-config", "/ws-admin/setup-config.php"):
             from ws_admin.setup_config import handle_setup_config
-            return handle_setup_config(current_user)
+            return handle_setup_config(method, query, form, files, current_user)
         if clean_admin in ("/ws-admin/admin-ajax", "/ws-admin/admin-ajax.php"):
             from ws_admin.admin_ajax import dispatch_admin_ajax
             return dispatch_admin_ajax(query, form, json_body, current_user)

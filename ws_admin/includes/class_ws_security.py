@@ -25,32 +25,50 @@ class WorkshopSecurityEngine:
     """Enterprise Cyber Security & WAF engine for Workshop CMS."""
 
     @staticmethod
-    def inspect_request(path: str, query: dict, form: dict, headers: dict) -> Tuple[bool, str]:
+    def inspect_request(
+        path: str,
+        query: dict,
+        form: dict,
+        headers: dict,
+        is_authenticated_admin: bool = False,
+    ) -> Tuple[bool, str]:
         """Inspect incoming HTTP requests for SQLi, XSS, Path Traversal, and Malicious Payloads."""
-        settings = get_option("ws_security_settings", {
+        default_sec = {
             "waf_enabled": True,
             "block_sqli": True,
             "block_xss": True,
             "block_traversal": True,
-            "max_request_size_kb": 2048,
-        })
+            "max_request_size_kb": 65536,
+        }
+        try:
+            settings = get_option("ws_security_settings", default_sec) or default_sec
+        except Exception:
+            settings = default_sec
 
         if not settings.get("waf_enabled", True):
             return True, ""
 
-        # Check request size
+        # Check request size (minimum 64 MB for multipart/upload endpoints so app/theme/plugin ZIPs succeed)
         content_len = int(headers.get("content-length", 0) or 0)
-        if content_len > settings.get("max_request_size_kb", 2048) * 1024:
+        ctype = str(headers.get("content-type", "")).lower()
+        configured_kb = int(settings.get("max_request_size_kb", 65536) or 65536)
+        if "multipart/form-data" in ctype or path.startswith(("/ws-admin/app-studio", "/ws-admin/themes", "/ws-admin/plugins", "/ws-admin/upload", "/ws-admin/import", "/ws-admin/database")):
+            max_kb = max(configured_kb, 65536)
+        else:
+            max_kb = max(configured_kb, 16384)
+        if content_len > max_kb * 1024:
             return False, "Request entity too large (WAF Limit Exceeded)"
 
-        # Compile threat patterns
+        # Precise threat patterns (avoiding false positives on #hex colors, apostrophes, CSS --vars, JSON, etc.)
         sqli_patterns = [
-            r"(\%27)|(\')|(\-\-)|(\%23)|(#)",
-            r"(union\s+select)",
-            r"(select\s+.*\s+from)",
-            r"(insert\s+into)",
-            r"(drop\s+table)",
-            r"(exec\s*\(.+\))",
+            r"\bunion\s+(?:all\s+)?select\b",
+            r"\bselect\s+(?:\*|[\w.,`\s]+)\s+from\s+[a-z_][a-z0-9_]*",
+            r"\binsert\s+into\s+[a-z_][a-z0-9_]*",
+            r"\bdrop\s+(?:table|database|schema)\b",
+            r"\bdelete\s+from\s+[a-z_][a-z0-9_]*",
+            r"(?:^|[\s;])'\s*(?:or|and)\s+['\d]+\s*=\s*['\d]+",
+            r";\s*--(?:\s|$)",
+            r"\b(?:exec|execute)\s*\(\s*['\"]|\bxp_cmdshell\b",
         ]
         xss_patterns = [
             r"(<script[^>]*>.*?</script[^>]*>)",
@@ -65,24 +83,42 @@ class WorkshopSecurityEngine:
             r"(\%2e\%2e)",
         ]
 
-        # Inspect parameters
-        all_inputs = []
-        for k, v in list(query.items()) + list(form.items()):
-            if isinstance(v, str):
-                all_inputs.append(v)
-            elif isinstance(v, list):
-                all_inputs.extend([str(i) for i in v])
-        all_inputs.append(path)
+        def _collect_inputs(source: dict) -> List[Tuple[str, str]]:
+            items: List[Tuple[str, str]] = []
+            for k, v in source.items():
+                key = str(k)
+                if isinstance(v, str):
+                    items.append((key, v))
+                elif isinstance(v, list):
+                    items.extend((key, str(i)) for i in v)
+            return items
 
-        for val in all_inputs:
+        query_inputs = _collect_inputs(query) + [("__path__", path)]
+        form_inputs = _collect_inputs(form)
+        is_admin_path = path.startswith(("/ws-admin/", "/wp-admin/")) or path in ("/ws-admin", "/wp-admin")
+
+        for key, val in query_inputs + form_inputs:
+            is_form_field = key != "__path__" and (key, val) in form_inputs
             val_lower = val.lower()
-            if settings.get("block_sqli", True):
+
+            # Allow authenticated admin SQL Console / SQL Import on Database Manager
+            is_admin_sql_console = (
+                is_authenticated_admin
+                and path.startswith(("/ws-admin/database", "/wp-admin/database"))
+                and is_form_field
+                and key in ("sql_query", "sql_dump_text")
+            )
+
+            # Exempt pure hex color values (e.g. #0284c7) from SQLi check
+            is_hex_color = bool(re.fullmatch(r"#[0-9a-f]{3,8}", val_lower.strip()))
+            if settings.get("block_sqli", True) and not is_hex_color and not is_admin_sql_console:
                 for pat in sqli_patterns:
                     if re.search(pat, val_lower, re.IGNORECASE):
                         WorkshopSecurityEngine._log_threat("SQL Injection", path, val)
                         return False, "Blocked by Workshop WAF: Potential SQL Injection detected."
 
-            if settings.get("block_xss", True):
+            # Skip XSS regex on authenticated admin form body fields so admins can author HTML/Blade/JSON/widgets
+            if settings.get("block_xss", True) and not (is_authenticated_admin and is_admin_path and is_form_field):
                 for pat in xss_patterns:
                     if re.search(pat, val_lower, re.IGNORECASE):
                         WorkshopSecurityEngine._log_threat("Cross-Site Scripting (XSS)", path, val)
@@ -98,7 +134,10 @@ class WorkshopSecurityEngine:
 
     @staticmethod
     def _log_threat(threat_type: str, path: str, payload: str) -> None:
-        logs = get_option("ws_security_threat_logs", [])
+        try:
+            logs = get_option("ws_security_threat_logs", [])
+        except Exception:
+            return
         if not isinstance(logs, list):
             logs = []
         logs.insert(0, {
@@ -158,12 +197,14 @@ class WorkshopSecurityEngine:
     @staticmethod
     def get_security_admin_html() -> str:
         """Render the dedicated Cybersecurity & WAF dashboard panel."""
+        from ws_includes.formatting import esc_html
+
         settings = get_option("ws_security_settings", {
             "waf_enabled": True,
             "block_sqli": True,
             "block_xss": True,
             "block_traversal": True,
-            "max_request_size_kb": 2048,
+            "max_request_size_kb": 65536,
             "firewall_mode": "paranoid",
         })
         audit = WorkshopSecurityEngine.run_security_audit()
@@ -171,18 +212,18 @@ class WorkshopSecurityEngine:
 
         score_color = "#15803d" if audit["score"] >= 80 else ("#b45309" if audit["score"] >= 50 else "#dc2626")
 
-        passed_html = "".join(f'<li style="color:#15803d;margin-bottom:6px;">✓ {p}</li>' for p in audit["passed"])
-        issues_html = "".join(f'<li style="color:#dc2626;margin-bottom:6px;">⚠ {i}</li>' for i in audit["issues"]) if audit["issues"] else '<li style="color:#15803d;">No security vulnerabilities detected.</li>'
+        passed_html = "".join(f'<li style="color:#15803d;margin-bottom:6px;">✓ {esc_html(str(p))}</li>' for p in audit["passed"])
+        issues_html = "".join(f'<li style="color:#dc2626;margin-bottom:6px;">⚠ {esc_html(str(i))}</li>' for i in audit["issues"]) if audit["issues"] else '<li style="color:#15803d;">No security vulnerabilities detected.</li>'
 
         threats_rows = ""
         if threats:
             for t in threats[:15]:
                 threats_rows += f"""
                 <tr>
-                  <td class="mono">{t['time']}</td>
-                  <td><span style="color:#dc2626;font-weight:600;">{t['type']}</span></td>
-                  <td class="mono">{t['path']}</td>
-                  <td class="mono" style="color:#64748b;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{t['payload']}</td>
+                  <td class="mono">{esc_html(str(t.get('time', '')))}</td>
+                  <td><span style="color:#dc2626;font-weight:600;">{esc_html(str(t.get('type', '')))}</span></td>
+                  <td class="mono">{esc_html(str(t.get('path', '')))}</td>
+                  <td class="mono" style="color:#64748b;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc_html(str(t.get('payload', '')))}</td>
                 </tr>
                 """
         else:
@@ -194,7 +235,7 @@ class WorkshopSecurityEngine:
             <div style="font-size:42px;font-weight:800;color:{score_color};font-family:'Plus Jakarta Sans',sans-serif;">{audit['score']}%</div>
             <div>
               <h3 style="margin:0 0 4px;font-size:16px;">Security Health Score</h3>
-              <p class="ws-muted" style="margin:0;">Last checked: {audit['timestamp']}</p>
+              <p class="ws-muted" style="margin:0;">Last checked: {esc_html(str(audit['timestamp']))}</p>
             </div>
           </div>
           <div class="ws-card">

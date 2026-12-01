@@ -560,11 +560,13 @@ def handle_admin_request(
         if method == "POST":
             action = form.get("action", "")
             if action == "save_security_settings":
+                prev_cfg = get_option("ws_security_settings", {})
                 sec_cfg = {
                     "waf_enabled": bool(form.get("waf_enabled")),
                     "block_sqli": bool(form.get("block_sqli")),
                     "block_xss": bool(form.get("block_xss")),
                     "block_traversal": bool(form.get("block_traversal")),
+                    "max_request_size_kb": int(prev_cfg.get("max_request_size_kb", 65536)) if isinstance(prev_cfg, dict) else 65536,
                     "firewall_mode": str(form.get("firewall_mode", "paranoid")),
                 }
                 update_option("ws_security_settings", sec_cfg)
@@ -574,6 +576,149 @@ def handle_admin_request(
                 notice = "Threat logs cleared."
         body = WorkshopSecurityEngine.get_security_admin_html()
         return 200, "text/html; charset=utf-8", render_admin_shell("Security", "settings", body, current_user, notice, error, active_submenu="security"), {}
+
+    if sub in ("/app-studio", "/baas-models", "/app-builder", "/api-keys"):
+        if not current_user_can(current_user, "manage_options"):
+            return 403, "text/html; charset=utf-8", render_admin_shell("Access Denied", "dashboard", "<div class='ws-card'><p>Administrator privileges required for App Studio.</p></div>", current_user, "", "Forbidden"), {}
+        from ws_admin.includes.class_ws_app_builder import build_os_artifact
+        from ws_admin.views_app_studio import view_api_keys, view_app_builder, view_app_studio, view_baas_models
+        from ws_compat.framework_bridge import (
+            add_webhook,
+            create_app_api_key,
+            create_collection,
+            delete_collection,
+            delete_collection_record,
+            delete_mounted_app,
+            delete_webhook,
+            insert_collection_record,
+            install_app_zip,
+            revoke_app_api_key,
+            save_app_env,
+            scaffold_enterprise_blueprint,
+            scaffold_starter_app,
+            toggle_mounted_app,
+        )
+
+        if sub == "/app-studio":
+            if query.get("activate"):
+                _, notice = toggle_mounted_app(query["activate"], True)
+            elif query.get("pause"):
+                _, notice = toggle_mounted_app(query["pause"], False)
+            elif query.get("delete"):
+                ok, msg = delete_mounted_app(query["delete"])
+                if ok:
+                    notice = msg
+                else:
+                    error = msg
+            elif method == "POST":
+                act = form.get("action", "")
+                if act == "deploy_blueprint":
+                    ok, msg = scaffold_enterprise_blueprint(str(form.get("blueprint_key", "")))
+                    if ok:
+                        notice = msg
+                    else:
+                        error = msg
+                elif act == "scaffold_app":
+                    ok, msg = scaffold_starter_app(
+                        str(form.get("app_slug", "")),
+                        str(form.get("app_name", "")),
+                        str(form.get("framework", "laravel")),
+                    )
+                    if ok:
+                        notice = msg
+                    else:
+                        error = msg
+                elif act == "upload_app_zip" and "app_zip" in files:
+                    ok, msg = install_app_zip(files["app_zip"]["data"], str(form.get("app_name", "")))
+                    if ok:
+                        notice = msg
+                    else:
+                        error = msg
+                elif act == "save_env":
+                    ok, msg = save_app_env(str(form.get("slug", "")), str(form.get("env_text", "")))
+                    if ok:
+                        notice = msg
+                    else:
+                        error = msg
+            return 200, "text/html; charset=utf-8", view_app_studio(current_user, notice, error, query), {}
+
+        if sub == "/baas-models":
+            if query.get("delete_col"):
+                _, notice = delete_collection(query["delete_col"])
+            elif query.get("delete_rec") and query["delete_rec"].isdigit() and query.get("collection"):
+                delete_collection_record(query["collection"], int(query["delete_rec"]))
+                notice = "Deleted record."
+            elif method == "POST":
+                act = form.get("action", "")
+                if act == "create_collection":
+                    fields_raw = [f.strip() for f in str(form.get("fields_csv", "")).split(",") if f.strip()]
+                    fields_schema = [{"name": f, "type": "text"} for f in fields_raw]
+                    ok, msg = create_collection(
+                        str(form.get("slug", "")),
+                        str(form.get("label", "")),
+                        fields_schema,
+                        bool(form.get("public_read")),
+                    )
+                    if ok:
+                        notice = msg
+                    else:
+                        error = msg
+                elif act == "insert_record":
+                    col_slug = str(form.get("collection_slug", ""))
+                    try:
+                        payload = json.loads(str(form.get("record_json", "{}")))
+                        if not isinstance(payload, dict):
+                            payload = {"value": payload}
+                        rid = insert_collection_record(col_slug, payload, current_user["ID"])
+                        notice = f"Inserted record #{rid} into '{col_slug}'."
+                    except Exception as exc:
+                        error = f"Invalid JSON payload: {exc}"
+            return 200, "text/html; charset=utf-8", view_baas_models(current_user, notice, error, query), {}
+
+        if sub == "/app-builder":
+            if method == "POST":
+                target_os = str(form.get("target_os", "windows"))
+                app_name = str(form.get("app_name", "Workshop Enterprise"))
+                bundle_id = str(form.get("bundle_id", "com.company.workshop"))
+                version = str(form.get("version", "1.0.0"))
+                accent_color = str(form.get("accent_color", "#0284c7"))
+                backend_url = str(form.get("backend_url", "http://localhost:3000"))
+                col_slug = str(form.get("collection_slug", "posts"))
+                mounted_slug = str(form.get("mounted_app_slug", ""))
+                fname, out_ctype, artifact_bytes = build_os_artifact(
+                    target_os,
+                    app_name,
+                    backend_url,
+                    col_slug,
+                    mounted_slug,
+                    bundle_id=bundle_id,
+                    version=version,
+                    accent_color=accent_color,
+                )
+                return 200, out_ctype, artifact_bytes, {"Content-Disposition": f'attachment; filename="{fname}"'}
+            return 200, "text/html; charset=utf-8", view_app_builder(current_user, notice, error), {}
+
+        if sub == "/api-keys":
+            new_key = ""
+            if query.get("revoke") and query["revoke"].isdigit():
+                revoke_app_api_key(int(query["revoke"]))
+                notice = "Revoked API key."
+            elif query.get("del_hook") and query["del_hook"].isdigit():
+                delete_webhook(int(query["del_hook"]))
+                notice = "Deleted webhook."
+            elif method == "POST":
+                act = form.get("action", "")
+                if act == "create_key":
+                    raw_key, prefix = create_app_api_key(str(form.get("key_name", "External Client")), current_user["ID"])
+                    new_key = raw_key
+                    notice = f"Generated new API key ({prefix})."
+                elif act == "add_webhook":
+                    ok, msg = add_webhook(str(form.get("event_name", "*")), str(form.get("target_url", "")))
+                    if ok:
+                        notice = msg
+                    else:
+                        error = msg
+            return 200, "text/html; charset=utf-8", view_api_keys(current_user, notice, error, new_key), {}
 
     if sub == "/cron":
         if query.get("run"):
@@ -687,7 +832,15 @@ def handle_admin_request(
         from ws_admin.install import handle_upgrade
         return handle_upgrade(current_user)
 
+    if sub == "/database":
+        if not current_user_can(current_user, "manage_options"):
+            return 403, "text/html; charset=utf-8", render_admin_shell("Access Denied", "tools", "<div class='ws-card'><p>Administrator privileges required for Database Manager.</p></div>", current_user, "", "Forbidden"), {}
+        from ws_admin.views_database import handle_database_manager
+        return handle_database_manager(method, query, form, files, current_user)
+
     if sub == "/maint/repair":
+        if not current_user_can(current_user, "manage_options"):
+            return 403, "text/html; charset=utf-8", render_admin_shell("Access Denied", "tools", "<div class='ws-card'><p>Administrator privileges required.</p></div>", current_user, "", "Forbidden"), {}
         from ws_admin.maint.repair import handle_repair
         return handle_repair(method, form, current_user)
 
@@ -1624,18 +1777,28 @@ def _view_tools(user: dict[str, Any], notice: str, error: str) -> str:
     <div class="ws-page-header"><h1 class="ws-page-title">Available Tools</h1></div>
     <div class="ws-grid-3">
       <div class="ws-card">
+        <h3 class="ws-card-title">Database Manager &amp; WP Parity</h3>
+        <p class="ws-muted">Browse all tables, run SQL queries, audit 100% WordPress schema parity, and export/import .SQL dumps.</p>
+        <a href="/ws-admin/database" class="ws-btn ws-btn-primary">Open Database Manager</a>
+      </div>
+      <div class="ws-card">
+        <h3 class="ws-card-title">Multi-Database Setup &amp; Migration</h3>
+        <p class="ws-muted">Connect or migrate Workshop between SQLite, MySQL, MariaDB, PostgreSQL, SQL Server, and Oracle.</p>
+        <a href="/ws-admin/setup-config" class="ws-btn ws-btn-primary">Configure Database</a>
+      </div>
+      <div class="ws-card">
         <h3 class="ws-card-title">Import Content (WXR)</h3>
         <p class="ws-muted">Migrate posts and pages from any WordPress WXR (.xml) export directly into Workshop CMS.</p>
-        <a href="/ws-admin/import" class="ws-btn ws-btn-primary">Open Importer</a>
+        <a href="/ws-admin/import" class="ws-btn">Open Importer</a>
       </div>
       <div class="ws-card">
         <h3 class="ws-card-title">Export Content (WXR)</h3>
         <p class="ws-muted">Download a portable XML backup of all your Workshop posts, pages, and categories.</p>
-        <a href="/ws-admin/export" class="ws-btn ws-btn-primary">Open Exporter</a>
+        <a href="/ws-admin/export" class="ws-btn">Open Exporter</a>
       </div>
       <div class="ws-card">
         <h3 class="ws-card-title">Site Health</h3>
-        <p class="ws-muted">Inspect Python runtime diagnostics, SQLite status, and theme/plugin bridge checks.</p>
+        <p class="ws-muted">Inspect Python runtime diagnostics, active database status, and theme/plugin bridge checks.</p>
         <a href="/ws-admin/site-health" class="ws-btn">View Site Health</a>
       </div>
     </div>

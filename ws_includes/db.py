@@ -1,6 +1,7 @@
 """
-Workshop Database Layer (`ws_includes/db.py`).
-SQLite-backed relational schema mirroring WordPress tables with `ws_` prefix.
+Workshop Universal Database Layer (`ws_includes/db.py`).
+Supports SQLite, MySQL, MariaDB, PostgreSQL, Microsoft SQL Server, and Oracle Database
+with 100% WordPress 12-table schema parity (`wp_` / `ws_` prefix).
 """
 
 import json
@@ -12,29 +13,83 @@ from pathlib import Path
 from typing import Any, Optional
 
 import ws_config
+from ws_includes.db_dialects import (
+    adapt_sql_and_params,
+    get_schema_statements,
+    normalize_row,
+    open_network_connection,
+)
 
 _local = threading.local()
+_epoch_lock = threading.Lock()
+_CONN_EPOCH = 0
 
 
-def get_connection() -> sqlite3.Connection:
-    db_path = Path(ws_config.WS_DB_PATH)
+def reset_connections() -> None:
+    """Invalidate pooled thread-local connections (used after switching DB backend)."""
+    global _CONN_EPOCH
+    with _epoch_lock:
+        _CONN_EPOCH += 1
     conn = getattr(_local, "conn", None)
     if conn is not None:
-        return conn
+        try:
+            conn.close()
+        except Exception:
+            pass
+        _local.conn = None
 
+
+def get_connection() -> Any:
+    """Return an active connection to the configured database engine."""
+    engine = ws_config.WS_DB_ENGINE
+    conn = getattr(_local, "conn", None)
+    conn_epoch = getattr(_local, "epoch", -1)
+    conn_engine = getattr(_local, "engine", "")
+
+    if conn is not None and conn_epoch == _CONN_EPOCH and conn_engine == engine:
+        if engine != "sqlite":
+            try:
+                if hasattr(conn, "ping"):
+                    conn.ping(reconnect=True)
+            except Exception:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                conn = None
+        if conn is not None:
+            return conn
+    elif conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        _local.conn = None
+
+    if engine != "sqlite":
+        cfg = ws_config.get_db_config(mask_password=False)
+        net_conn, _ = open_network_connection(cfg)
+        _local.conn = net_conn
+        _local.engine = engine
+        _local.epoch = _CONN_EPOCH
+        return net_conn
+
+    db_path = Path(ws_config.WS_DB_PATH)
     try:
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(db_path), check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA foreign_keys=ON;")
+        sq_conn = sqlite3.connect(str(db_path), check_same_thread=False)
+        sq_conn.row_factory = sqlite3.Row
+        sq_conn.execute("PRAGMA journal_mode=WAL;")
+        sq_conn.execute("PRAGMA foreign_keys=ON;")
         try:
             os.chmod(str(db_path), 0o666)
         except Exception:
             pass
-        _local.conn = conn
+        _local.conn = sq_conn
+        _local.engine = "sqlite"
+        _local.epoch = _CONN_EPOCH
         _local.db_path = str(db_path)
-        return conn
+        return sq_conn
     except sqlite3.OperationalError:
         fallback = Path("/tmp/workshop.db")
         if db_path.exists() and not fallback.exists():
@@ -42,207 +97,300 @@ def get_connection() -> sqlite3.Connection:
                 shutil.copy2(db_path, fallback)
             except Exception:
                 pass
-        conn = sqlite3.connect(str(fallback), check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA foreign_keys=ON;")
-        _local.conn = conn
+        sq_conn = sqlite3.connect(str(fallback), check_same_thread=False)
+        sq_conn.row_factory = sqlite3.Row
+        sq_conn.execute("PRAGMA journal_mode=WAL;")
+        sq_conn.execute("PRAGMA foreign_keys=ON;")
+        _local.conn = sq_conn
+        _local.engine = "sqlite"
+        _local.epoch = _CONN_EPOCH
         _local.db_path = str(fallback)
-        return conn
+        return sq_conn
+
+
+def _clean_value(v: Any) -> Any:
+    if v is not None and hasattr(v, "read") and callable(v.read):
+        try:
+            return v.read()
+        except Exception:
+            return str(v)
+    return v
+
+
+def _row_to_dict(row: Any, description: Any, engine: str) -> dict[str, Any]:
+    if isinstance(row, dict):
+        raw = {k: _clean_value(v) for k, v in row.items()}
+    elif isinstance(row, sqlite3.Row):
+        raw = {k: row[k] for k in row.keys()}
+    elif description:
+        cols = [d[0] for d in description]
+        raw = {cols[i]: _clean_value(row[i]) for i in range(len(cols))}
+    else:
+        return {}
+    if engine in ("postgresql", "oracle"):
+        return normalize_row(raw)
+    return raw
 
 
 class WSDB:
-    """Workshop Database Wrapper (Python equivalent of $wpdb)."""
+    """Workshop Multi-Engine Database Wrapper (Python equivalent of $wpdb)."""
 
-    prefix = ws_config.WS_TABLE_PREFIX
+    @property
+    def prefix(self) -> str:
+        return ws_config.WS_TABLE_PREFIX
+
+    @property
+    def engine(self) -> str:
+        return ws_config.WS_DB_ENGINE
 
     def query(self, sql: str, params: tuple = ()) -> list[dict[str, Any]]:
+        engine = ws_config.WS_DB_ENGINE
         conn = get_connection()
-        cur = conn.execute(sql, params)
-        if cur.description:
-            return [dict(row) for row in cur.fetchall()]
-        conn.commit()
-        return []
+        adapted_sql, adapted_params = adapt_sql_and_params(sql, params, engine)
+        if engine == "sqlite":
+            cur = conn.execute(adapted_sql, adapted_params)
+            if cur.description:
+                return [_row_to_dict(row, cur.description, engine) for row in cur.fetchall()]
+            conn.commit()
+            return []
+
+        cur = conn.cursor()
+        try:
+            cur.execute(adapted_sql, adapted_params)
+            if cur.description:
+                rows = cur.fetchall()
+                return [_row_to_dict(r, cur.description, engine) for r in rows]
+            conn.commit()
+            return []
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            try:
+                cur.close()
+            except Exception:
+                pass
 
     def get_row(self, sql: str, params: tuple = ()) -> Optional[dict[str, Any]]:
+        engine = ws_config.WS_DB_ENGINE
         conn = get_connection()
-        cur = conn.execute(sql, params)
-        row = cur.fetchone()
-        return dict(row) if row else None
+        adapted_sql, adapted_params = adapt_sql_and_params(sql, params, engine)
+        if engine == "sqlite":
+            cur = conn.execute(adapted_sql, adapted_params)
+            row = cur.fetchone()
+            return _row_to_dict(row, cur.description, engine) if row else None
+
+        cur = conn.cursor()
+        try:
+            cur.execute(adapted_sql, adapted_params)
+            row = cur.fetchone()
+            return _row_to_dict(row, cur.description, engine) if row else None
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            try:
+                cur.close()
+            except Exception:
+                pass
 
     def get_var(self, sql: str, params: tuple = ()) -> Any:
+        engine = ws_config.WS_DB_ENGINE
         conn = get_connection()
-        cur = conn.execute(sql, params)
-        row = cur.fetchone()
-        return row[0] if row else None
+        adapted_sql, adapted_params = adapt_sql_and_params(sql, params, engine)
+        if engine == "sqlite":
+            cur = conn.execute(adapted_sql, adapted_params)
+            row = cur.fetchone()
+            return row[0] if row else None
+
+        cur = conn.cursor()
+        try:
+            cur.execute(adapted_sql, adapted_params)
+            row = cur.fetchone()
+            if not row:
+                return None
+            if isinstance(row, dict):
+                return _clean_value(next(iter(row.values())))
+            return _clean_value(row[0])
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            try:
+                cur.close()
+            except Exception:
+                pass
 
     def execute(self, sql: str, params: tuple = ()) -> int:
+        engine = ws_config.WS_DB_ENGINE
         conn = get_connection()
-        cur = conn.execute(sql, params)
-        conn.commit()
-        return cur.lastrowid
+        adapted_sql, adapted_params = adapt_sql_and_params(sql, params, engine)
+        is_insert = adapted_sql.lstrip().upper().startswith("INSERT")
+
+        if engine == "sqlite":
+            cur = conn.execute(adapted_sql, adapted_params)
+            conn.commit()
+            return int(cur.lastrowid or 0)
+
+        cur = conn.cursor()
+        try:
+            cur.execute(adapted_sql, adapted_params)
+            last_id = 0
+            if is_insert:
+                if engine in ("mysql", "mariadb"):
+                    last_id = int(getattr(cur, "lastrowid", 0) or 0)
+                elif engine == "mssql":
+                    cur.execute("SELECT CAST(SCOPE_IDENTITY() AS BIGINT) AS lid")
+                    r = cur.fetchone()
+                    if r:
+                        val = r["lid"] if isinstance(r, dict) else r[0]
+                        last_id = int(val or 0)
+            conn.commit()
+            if is_insert and engine == "postgresql":
+                cur2 = conn.cursor()
+                try:
+                    cur2.execute("SELECT LASTVAL() AS lid")
+                    r2 = cur2.fetchone()
+                    if r2:
+                        val = r2["lid"] if isinstance(r2, dict) else r2[0]
+                        last_id = int(val or 0)
+                except Exception:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+                finally:
+                    try:
+                        cur2.close()
+                    except Exception:
+                        pass
+            return last_id
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            try:
+                cur.close()
+            except Exception:
+                pass
 
     def update(self, sql: str, params: tuple = ()) -> int:
+        engine = ws_config.WS_DB_ENGINE
         conn = get_connection()
-        cur = conn.execute(sql, params)
-        conn.commit()
-        return cur.rowcount
+        adapted_sql, adapted_params = adapt_sql_and_params(sql, params, engine)
+        if engine == "sqlite":
+            cur = conn.execute(adapted_sql, adapted_params)
+            conn.commit()
+            return int(cur.rowcount or 0)
+
+        cur = conn.cursor()
+        try:
+            cur.execute(adapted_sql, adapted_params)
+            rc = int(cur.rowcount or 0)
+            conn.commit()
+            return rc
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            try:
+                cur.close()
+            except Exception:
+                pass
 
 
 wsdb = WSDB()
 
 
-def init_schema() -> None:
-    """Initialize all Workshop CMS database tables."""
-    conn = get_connection()
-    p = ws_config.WS_TABLE_PREFIX
-    conn.executescript(
-        f"""
-        CREATE TABLE IF NOT EXISTS {p}users (
-            ID INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_login TEXT UNIQUE NOT NULL,
-            user_pass TEXT NOT NULL,
-            user_nicename TEXT NOT NULL,
-            user_email TEXT NOT NULL,
-            user_url TEXT DEFAULT '',
-            user_registered TEXT NOT NULL,
-            user_activation_key TEXT DEFAULT '',
-            user_status INTEGER DEFAULT 0,
-            display_name TEXT NOT NULL,
-            user_role TEXT DEFAULT 'subscriber',
-            avatar_url TEXT DEFAULT ''
-        );
-
-        CREATE TABLE IF NOT EXISTS {p}usermeta (
-            umeta_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            meta_key TEXT NOT NULL,
-            meta_value TEXT DEFAULT '',
-            FOREIGN KEY (user_id) REFERENCES {p}users(ID) ON DELETE CASCADE
-        );
-
-        CREATE TABLE IF NOT EXISTS {p}options (
-            option_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            option_name TEXT UNIQUE NOT NULL,
-            option_value TEXT DEFAULT '',
-            autoload TEXT DEFAULT 'yes'
-        );
-
-        CREATE TABLE IF NOT EXISTS {p}posts (
-            ID INTEGER PRIMARY KEY AUTOINCREMENT,
-            post_author INTEGER NOT NULL DEFAULT 1,
-            post_date TEXT NOT NULL,
-            post_date_gmt TEXT NOT NULL,
-            post_content TEXT DEFAULT '',
-            post_title TEXT NOT NULL,
-            post_excerpt TEXT DEFAULT '',
-            post_status TEXT DEFAULT 'publish',
-            comment_status TEXT DEFAULT 'open',
-            ping_status TEXT DEFAULT 'open',
-            post_password TEXT DEFAULT '',
-            post_name TEXT NOT NULL,
-            post_modified TEXT NOT NULL,
-            post_modified_gmt TEXT NOT NULL,
-            post_parent INTEGER DEFAULT 0,
-            guid TEXT DEFAULT '',
-            menu_order INTEGER DEFAULT 0,
-            post_type TEXT DEFAULT 'post',
-            post_mime_type TEXT DEFAULT '',
-            comment_count INTEGER DEFAULT 0
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_{p}posts_type_status ON {p}posts(post_type, post_status);
-        CREATE INDEX IF NOT EXISTS idx_{p}posts_name ON {p}posts(post_name);
-
-        CREATE TABLE IF NOT EXISTS {p}postmeta (
-            meta_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            post_id INTEGER NOT NULL,
-            meta_key TEXT NOT NULL,
-            meta_value TEXT DEFAULT '',
-            FOREIGN KEY (post_id) REFERENCES {p}posts(ID) ON DELETE CASCADE
-        );
-
-        CREATE TABLE IF NOT EXISTS {p}comments (
-            comment_ID INTEGER PRIMARY KEY AUTOINCREMENT,
-            comment_post_ID INTEGER NOT NULL,
-            comment_author TEXT NOT NULL,
-            comment_author_email TEXT DEFAULT '',
-            comment_author_url TEXT DEFAULT '',
-            comment_author_IP TEXT DEFAULT '127.0.0.1',
-            comment_date TEXT NOT NULL,
-            comment_content TEXT NOT NULL,
-            comment_approved TEXT DEFAULT '1',
-            comment_agent TEXT DEFAULT '',
-            comment_type TEXT DEFAULT 'comment',
-            comment_parent INTEGER DEFAULT 0,
-            user_id INTEGER DEFAULT 0,
-            FOREIGN KEY (comment_post_ID) REFERENCES {p}posts(ID) ON DELETE CASCADE
-        );
-
-        CREATE TABLE IF NOT EXISTS {p}terms (
-            term_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            slug TEXT UNIQUE NOT NULL,
-            term_group INTEGER DEFAULT 0
-        );
-
-        CREATE TABLE IF NOT EXISTS {p}term_taxonomy (
-            term_taxonomy_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            term_id INTEGER NOT NULL,
-            taxonomy TEXT NOT NULL,
-            description TEXT DEFAULT '',
-            parent INTEGER DEFAULT 0,
-            count INTEGER DEFAULT 0,
-            FOREIGN KEY (term_id) REFERENCES {p}terms(term_id) ON DELETE CASCADE
-        );
-
-        CREATE TABLE IF NOT EXISTS {p}term_relationships (
-            object_id INTEGER NOT NULL,
-            term_taxonomy_id INTEGER NOT NULL,
-            term_order INTEGER DEFAULT 0,
-            PRIMARY KEY (object_id, term_taxonomy_id),
-            FOREIGN KEY (object_id) REFERENCES {p}posts(ID) ON DELETE CASCADE,
-            FOREIGN KEY (term_taxonomy_id) REFERENCES {p}term_taxonomy(term_taxonomy_id) ON DELETE CASCADE
-        );
-
-        CREATE TABLE IF NOT EXISTS {p}links (
-            link_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            link_url TEXT NOT NULL,
-            link_name TEXT NOT NULL,
-            link_description TEXT DEFAULT '',
-            link_visible TEXT DEFAULT 'Y',
-            link_rel TEXT DEFAULT '',
-            link_target TEXT DEFAULT '_blank',
-            link_updated TEXT NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS {p}app_passwords (
-            uuid TEXT PRIMARY KEY,
-            user_id INTEGER NOT NULL,
-            name TEXT NOT NULL,
-            password_hash TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            last_used TEXT DEFAULT '',
-            FOREIGN KEY (user_id) REFERENCES {p}users(ID) ON DELETE CASCADE
-        );
-
-        CREATE TABLE IF NOT EXISTS {p}sessions (
-            session_id TEXT PRIMARY KEY,
-            user_id INTEGER NOT NULL,
-            created_at TEXT NOT NULL,
-            expires_at TEXT NOT NULL,
-            FOREIGN KEY (user_id) REFERENCES {p}users(ID) ON DELETE CASCADE
-        );
-        """
-    )
-    # Safe column migration for existing DBs
-    try:
-        cols = [r["name"] for r in wsdb.query(f"PRAGMA table_info({p}users)")]
-        if "user_activation_key" not in cols:
-            conn.execute(f"ALTER TABLE {p}users ADD COLUMN user_activation_key TEXT DEFAULT ''")
-    except Exception:
-        pass
+def _migrate_sqlite_wp_parity(conn: sqlite3.Connection, p: str) -> None:
+    """Ensure existing SQLite tables have every canonical WordPress 6.x column."""
+    migrations = {
+        f"{p}users": [
+            ("user_activation_key", "TEXT DEFAULT ''"),
+        ],
+        f"{p}posts": [
+            ("to_ping", "TEXT DEFAULT ''"),
+            ("pinged", "TEXT DEFAULT ''"),
+            ("post_content_filtered", "TEXT DEFAULT ''"),
+        ],
+        f"{p}comments": [
+            ("comment_date_gmt", "TEXT DEFAULT ''"),
+            ("comment_karma", "INTEGER DEFAULT 0"),
+        ],
+        f"{p}links": [
+            ("link_image", "TEXT DEFAULT ''"),
+            ("link_owner", "INTEGER DEFAULT 1"),
+            ("link_rating", "INTEGER DEFAULT 0"),
+            ("link_notes", "TEXT DEFAULT ''"),
+            ("link_rss", "TEXT DEFAULT ''"),
+        ],
+    }
+    for tbl, cols in migrations.items():
+        try:
+            existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+            for col_name, col_def in cols:
+                if col_name not in existing:
+                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_name} {col_def}")
+        except Exception:
+            pass
     conn.commit()
+
+
+def init_schema() -> None:
+    """Initialize all Workshop CMS + WordPress-parity database tables on active engine."""
+    engine = ws_config.WS_DB_ENGINE
+    p = ws_config.WS_TABLE_PREFIX
+    conn = get_connection()
+    stmts = get_schema_statements(engine, p)
+
+    if engine == "sqlite":
+        for stmt in stmts:
+            conn.execute(stmt)
+        conn.commit()
+        _migrate_sqlite_wp_parity(conn, p)
+        return
+
+    cur = conn.cursor()
+    try:
+        for stmt in stmts:
+            cur.execute(stmt)
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        try:
+            cur.close()
+        except Exception:
+            pass
+
+
+def is_site_installed() -> bool:
+    """Return True if core tables exist and at least one administrator/user exists."""
+    p = ws_config.WS_TABLE_PREFIX
+    try:
+        cnt = wsdb.get_var(f"SELECT COUNT(*) FROM {p}users")
+        return bool(cnt and int(cnt) > 0)
+    except Exception:
+        return False
 
 
 # --- Options API ---
@@ -269,14 +417,18 @@ def update_option(name: str, value: Any) -> None:
         stored = "1" if value else "0"
     else:
         stored = "" if value is None else str(value)
-    wsdb.execute(
-        f"""
-        INSERT INTO {p}options (option_name, option_value)
-        VALUES (?, ?)
-        ON CONFLICT(option_name) DO UPDATE SET option_value = excluded.option_value
-        """,
-        (name, stored),
-    )
+
+    existing = wsdb.get_row(f"SELECT option_id FROM {p}options WHERE option_name = ?", (name,))
+    if existing:
+        wsdb.update(
+            f"UPDATE {p}options SET option_value = ? WHERE option_name = ?",
+            (stored, name),
+        )
+    else:
+        wsdb.execute(
+            f"INSERT INTO {p}options (option_name, option_value) VALUES (?, ?)",
+            (name, stored),
+        )
 
 
 def delete_option(name: str) -> None:

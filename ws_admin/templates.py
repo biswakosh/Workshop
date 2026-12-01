@@ -80,6 +80,12 @@ def render_admin_shell(
             ("plugin-install", "Add New Plugin", "/ws-admin/plugin-install"),
             ("plugin-editor", "Plugin File Editor", "/ws-admin/plugin-editor"),
         ]),
+        ("app-studio", "App Studio", "/ws-admin/app-studio", [
+            ("app-studio", "App Runtime (Laravel / Py)", "/ws-admin/app-studio"),
+            ("baas-models", "Backend Data Models", "/ws-admin/baas-models"),
+            ("app-builder", "Desktop & OS Builder", "/ws-admin/app-builder"),
+            ("api-keys", "API Keys & Webhooks", "/ws-admin/api-keys"),
+        ]),
         ("users", "Users", "/ws-admin/users", [
             ("all-users", "All Users", "/ws-admin/users"),
             ("user-new", "Add New User", "/ws-admin/user-new"),
@@ -87,6 +93,7 @@ def render_admin_shell(
         ]),
         ("tools", "Tools", "/ws-admin/tools", [
             ("tools-home", "Available Tools", "/ws-admin/tools"),
+            ("database", "Database Manager", "/ws-admin/database"),
             ("import", "Import (WXR)", "/ws-admin/import"),
             ("export", "Export (WXR)", "/ws-admin/export"),
             ("site-health", "Site Health", "/ws-admin/site-health"),
@@ -97,6 +104,7 @@ def render_admin_shell(
         ]),
         ("settings", "Settings", "/ws-admin/options-general", [
             ("general", "General", "/ws-admin/options-general"),
+            ("setup-config", "Database & Setup", "/ws-admin/setup-config"),
             ("writing", "Writing", "/ws-admin/options-writing"),
             ("reading", "Reading", "/ws-admin/options-reading"),
             ("discussion", "Discussion", "/ws-admin/options-discussion"),
