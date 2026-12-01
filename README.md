@@ -1,5 +1,21 @@
 # Workshop CMS
 
+<p align="center">
+  <a href="https://github.com/biswakosh/Workshop-IT">
+    <img
+      src="https://raw.githubusercontent.com/biswakosh/workshop-app/f2b7220905d75eed73246fb853ef7ae44e687c51/1d488a7c-fa71-4752-bbe2-85be55827453.webp"
+      alt="Workshop CMS — Open Source Python Framework for Websites, Apps and Software"
+      width="100%"
+    />
+  </a>
+</p>
+
+<h1 align="center">Workshop CMS</h1>
+
+<p align="center">
+  Build Websites, Mobile Apps, Desktop Software and AI-Powered Solutions.
+</p>
+
 **Workshop** is a free, open-source Content Management System written in Python with a Django-style project layout (`manage.py`, `workshop/`, `ws_includes/`, `ws_compat/`, `ws_admin/`, `ws-content/`), built for speed, clean branding, and full compatibility with WordPress themes, WXR exports, and plugins.
 
 ## Key Features
