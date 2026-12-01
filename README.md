@@ -91,7 +91,7 @@ git clone https://github.com/biswakosh/Workshop.git
 ### 3. Open the Project Directory
 
 ```bash
-cd Workshop-IT
+cd Workshop
 ```
 
 ### 4. Install Dependencies
