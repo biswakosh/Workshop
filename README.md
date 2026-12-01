@@ -1,6 +1,6 @@
 
 <p align="center">
-  <a href="https://github.com/biswakosh/Workshop-IT">
+  <a href="https://github.com/biswakosh/Workshop">
     <img src="https://raw.githubusercontent.com/biswakosh/workshop-app/f2b7220905d75eed73246fb853ef7ae44e687c51/1d488a7c-fa71-4752-bbe2-85be55827453.webp" alt="Workshop CMS" width="100%">
   </a>
 </p>
@@ -85,7 +85,7 @@ Before running the project, check its current requirements and install the appro
 ### 2. Clone the Repository
 
 ```bash
-git clone https://github.com/biswakosh/Workshop-IT.git
+git clone https://github.com/biswakosh/Workshop.git
 ```
 
 ### 3. Open the Project Directory
@@ -169,7 +169,7 @@ Contributions, bug reports, ideas, and documentation improvements are welcome.
 
 For bugs or feature requests, visit:
 
-https://github.com/biswakosh/Workshop-IT/issues
+https://github.com/biswakosh/Workshop/issues
 
 ## Security
 
