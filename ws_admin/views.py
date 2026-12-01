@@ -555,6 +555,26 @@ def handle_admin_request(
     if sub == "/site-health":
         return 200, "text/html; charset=utf-8", _view_site_health(current_user, notice, error), {}
 
+    if sub == "/security":
+        from ws_admin.includes.class_ws_security import WorkshopSecurityEngine
+        if method == "POST":
+            action = form.get("action", "")
+            if action == "save_security_settings":
+                sec_cfg = {
+                    "waf_enabled": bool(form.get("waf_enabled")),
+                    "block_sqli": bool(form.get("block_sqli")),
+                    "block_xss": bool(form.get("block_xss")),
+                    "block_traversal": bool(form.get("block_traversal")),
+                    "firewall_mode": str(form.get("firewall_mode", "paranoid")),
+                }
+                update_option("ws_security_settings", sec_cfg)
+                notice = "Security settings updated successfully."
+            elif action == "clear_threat_logs":
+                update_option("ws_security_threat_logs", [])
+                notice = "Threat logs cleared."
+        body = WorkshopSecurityEngine.get_security_admin_html()
+        return 200, "text/html; charset=utf-8", render_admin_shell("Security", "settings", body, current_user, notice, error, active_submenu="security"), {}
+
     if sub == "/cron":
         if query.get("run"):
             ws_run_cron(force_hook=query["run"])

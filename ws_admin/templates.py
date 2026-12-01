@@ -103,6 +103,7 @@ def render_admin_shell(
             ("media", "Media", "/ws-admin/options-media"),
             ("permalinks", "Permalinks", "/ws-admin/options-permalink"),
             ("privacy", "Privacy", "/ws-admin/options-privacy"),
+            ("security", "Security", "/ws-admin/security"),
             ("connectors", "Connectors", "/ws-admin/options-connectors"),
         ]),
     ]

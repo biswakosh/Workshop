@@ -77,6 +77,24 @@ def dispatch_request(
     if current_user and session_id:
         current_user["_session_id"] = session_id
 
+    # 0. Enterprise Cybersecurity & WAF Inspection
+    from ws_admin.includes.class_ws_security import WorkshopSecurityEngine
+    ok, err_msg = WorkshopSecurityEngine.inspect_request(path, query, form, req_headers or {})
+    if not ok:
+        return 403, "text/html; charset=utf-8", f"""
+        <!DOCTYPE html>
+        <html>
+        <head><title>403 Forbidden - Workshop Security Shield</title></head>
+        <body style="font-family:sans-serif;background:#f8fafc;color:#0f172a;text-align:center;padding:60px;">
+          <div style="max-width:500px;margin:0 auto;background:#fff;border:1px solid #fecaca;border-radius:10px;padding:32px;">
+            <h2 style="color:#dc2626;margin-top:0;">🛡️ Workshop WAF Security Block</h2>
+            <p style="color:#475569;margin-bottom:20px;">{esc_html(err_msg)}</p>
+            <p><a href="/ws-admin/" style="background:#b45309;color:#fff;padding:8px 16px;border-radius:6px;text-decoration:none;">Return to Dashboard</a></p>
+          </div>
+        </body>
+        </html>
+        """, {}
+
     # 1. Static files under /ws-content/ (or /wp-content/ compatibility alias)
     if path.startswith("/ws-content/") or path.startswith("/wp-content/"):
         rel = path[len("/ws-content/"):] if path.startswith("/ws-content/") else path[len("/wp-content/"):]
