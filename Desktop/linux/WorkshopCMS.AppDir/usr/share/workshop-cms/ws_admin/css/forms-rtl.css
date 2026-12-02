@@ -1,0 +1,4 @@
+/* Workshop Admin RTL Stylesheet: forms-rtl.css */
+[dir='rtl'] .ws-main { direction: rtl; }
+/* Workshop Admin Forms */
+.ws-input, .ws-select, .ws-textarea { width: 100%; border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 11px; }

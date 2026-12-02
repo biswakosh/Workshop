@@ -133,11 +133,35 @@ def is_driver_available(engine: str) -> bool:
     info = SUPPORTED_DATABASES.get(engine)
     if not info:
         return False
-    try:
-        importlib.import_module(info["driver"])
+    if engine == "sqlite":
         return True
-    except Exception:
+    if engine in ("mysql", "mariadb"):
+        try:
+            importlib.import_module("pymysql")
+            return True
+        except Exception:
+            return False
+    if engine == "postgresql":
+        for mod in ("psycopg2", "pg8000"):
+            try:
+                importlib.import_module(mod)
+                return True
+            except Exception:
+                pass
         return False
+    if engine == "mssql":
+        try:
+            importlib.import_module("pymssql")
+            return True
+        except Exception:
+            return False
+    if engine == "oracle":
+        try:
+            importlib.import_module("oracledb")
+            return True
+        except Exception:
+            return False
+    return False
 
 
 def validate_prefix(prefix: str) -> str:
@@ -233,24 +257,43 @@ def open_network_connection(cfg: dict[str, Any]) -> tuple[Any, str]:
         return conn, ver
 
     if engine == "postgresql":
-        import psycopg2
-        import psycopg2.extras
-        kwargs = {
-            "host": host,
-            "port": port or 5432,
-            "user": user,
-            "password": password,
-            "dbname": dbname,
-            "connect_timeout": 8,
-            "cursor_factory": psycopg2.extras.RealDictCursor,
-        }
-        if ssl_mode:
-            kwargs["sslmode"] = "require"
-        conn = psycopg2.connect(**kwargs)
-        with conn.cursor() as cur:
-            cur.execute("SELECT version() AS v")
-            ver = str((cur.fetchone() or {}).get("v", "PostgreSQL")).split(",")[0]
-        return conn, ver
+        try:
+            import psycopg2
+            import psycopg2.extras
+            kwargs = {
+                "host": host,
+                "port": port or 5432,
+                "user": user,
+                "password": password,
+                "dbname": dbname,
+                "connect_timeout": 8,
+                "cursor_factory": psycopg2.extras.RealDictCursor,
+            }
+            if ssl_mode:
+                kwargs["sslmode"] = "require"
+            conn = psycopg2.connect(**kwargs)
+            with conn.cursor() as cur:
+                cur.execute("SELECT version() AS v")
+                ver = str((cur.fetchone() or {}).get("v", "PostgreSQL")).split(",")[0]
+            return conn, ver
+        except ImportError:
+            import pg8000.dbapi
+            pg_kwargs: dict[str, Any] = {
+                "host": host,
+                "port": port or 5432,
+                "user": user,
+                "password": password,
+                "database": dbname,
+                "timeout": 8,
+            }
+            if ssl_mode:
+                import ssl
+                pg_kwargs["ssl_context"] = ssl.create_default_context()
+            conn = pg8000.dbapi.connect(**pg_kwargs)
+            with conn.cursor() as cur:
+                cur.execute("SELECT version()")
+                ver = str((cur.fetchone() or ["PostgreSQL"])[0]).split(",")[0]
+            return conn, f"{ver} (pg8000)"
 
     if engine == "mssql":
         import pymssql

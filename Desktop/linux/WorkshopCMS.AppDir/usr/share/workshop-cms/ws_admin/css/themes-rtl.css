@@ -1,0 +1,4 @@
+/* Workshop Admin RTL Stylesheet: themes-rtl.css */
+[dir='rtl'] .ws-main { direction: rtl; }
+/* Workshop Themes Browser */
+.ws-theme-card { border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; }

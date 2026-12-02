@@ -1,0 +1,12 @@
+{
+  "app_name": "Workshop CMS Worldwide Tunnel",
+  "local_host": "127.0.0.1",
+  "local_port": 3000,
+  "provider": "cloudflare",
+  "mode": "quick",
+  "public_domain": "",
+  "auto_restart": true,
+  "restart_delay_seconds": 5,
+  "https_only": true,
+  "log_file": "logs/tunnel.log"
+}

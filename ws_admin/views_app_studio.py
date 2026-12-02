@@ -104,7 +104,7 @@ def view_app_studio(
     body = f"""
     <div class="ws-page-header">
       <div>
-        <h1 class="ws-page-title">Enterprise App Studio &amp; Multi-Framework Runtime</h1>
+        <h1 class="ws-page-title">Enterprise Studio &amp; Multi-Framework Runtime</h1>
         <p class="ws-muted" style="margin:4px 0 0;">Host Laravel MVC/Blade apps, Python microservices, and frontend SPAs inside Workshop CMS while generating Android, iPhone, macOS, Windows &amp; Linux apps.</p>
       </div>
       <div style="display:flex;gap:8px;">
@@ -179,7 +179,7 @@ def view_app_studio(
       </div>
     </div>
     """
-    return render_admin_shell("App Studio & Runtime", "app-studio", body, user, notice, error, active_submenu="app-studio")
+    return render_admin_shell("Studio & Runtime", "app-studio", body, user, notice, error, active_submenu="app-studio")
 
 
 def view_baas_models(

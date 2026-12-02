@@ -1,0 +1,47 @@
+# ==============================================================================
+# Workshop CMS — cPanel Apache / LiteSpeed Web Server Configuration
+# Optimized for cPanel public_html deployment
+# Supports:
+# 1. cPanel CloudLinux / Phusion Passenger "Setup Python App"
+# 2. Apache / LiteSpeed Reverse Proxy & PHP Fallback Installer
+# ==============================================================================
+
+DirectoryIndex index.php index.html passenger_wsgi.py
+
+<IfModule mod_passenger.c>
+    PassengerEnabled on
+    PassengerAppType wsgi
+    PassengerStartupFile passenger_wsgi.py
+</IfModule>
+
+# Security: Block direct web access to databases, secrets, virtualenvs and source code
+<FilesMatch "\.(db|sqlite|sqlite3|env|env\..*|json|lock|log|py|pyc|sh|sql)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order deny,allow
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# Protect sensitive directories
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /
+
+    # Pass Authorization Header for REST API & Basic Auth
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    # Block access to hidden folders
+    RewriteRule (^|/)\.(git|cache|idea|vscode) - [F]
+    RewriteRule (^|/)(__pycache__|ws_data) - [F]
+
+    # Serve existing static files directly
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # Route all other requests through index.php
+    RewriteRule ^ index.php [L]
+</IfModule>

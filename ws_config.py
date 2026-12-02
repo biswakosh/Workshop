@@ -87,6 +87,15 @@ def load_db_config() -> dict[str, Any]:
         except Exception:
             pass
     default_cfg["engine"] = str(default_cfg.get("engine", "sqlite")).lower().strip() or "sqlite"
+    if default_cfg["engine"] == "sqlite":
+        sq_raw = str(default_cfg.get("sqlite_path", "")).strip()
+        default_local_db = str(WS_CONTENT_DIR / "workshop.db")
+        if not sq_raw:
+            default_cfg["sqlite_path"] = default_local_db
+        else:
+            sq_path = Path(sq_raw)
+            if not sq_path.is_file() and sq_raw.startswith("/app/") and BASE_DIR != Path("/app/applet"):
+                default_cfg["sqlite_path"] = default_local_db
     return default_cfg
 
 

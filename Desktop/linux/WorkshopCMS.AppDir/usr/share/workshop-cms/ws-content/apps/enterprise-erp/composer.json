@@ -1,0 +1,6 @@
+{
+  "name": "workshop/enterprise-erp",
+  "require": {
+    "laravel/framework": "^11.0"
+  }
+}

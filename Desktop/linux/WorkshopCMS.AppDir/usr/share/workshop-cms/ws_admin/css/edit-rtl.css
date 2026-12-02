@@ -1,0 +1,4 @@
+/* Workshop Admin RTL Stylesheet: edit-rtl.css */
+[dir='rtl'] .ws-main { direction: rtl; }
+/* Workshop Block & Post Editor */
+.ws-editor-grid { display: grid; grid-template-columns: 1fr 310px; gap: 20px; }

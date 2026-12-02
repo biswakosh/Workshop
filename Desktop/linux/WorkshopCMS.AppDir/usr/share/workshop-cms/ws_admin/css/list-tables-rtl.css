@@ -1,0 +1,5 @@
+/* Workshop Admin RTL Stylesheet: list-tables-rtl.css */
+[dir='rtl'] .ws-main { direction: rtl; }
+/* Workshop Admin List Tables */
+.ws-table { width: 100%; border-collapse: collapse; }
+.ws-table th { background: #f8fafc; text-align: left; }

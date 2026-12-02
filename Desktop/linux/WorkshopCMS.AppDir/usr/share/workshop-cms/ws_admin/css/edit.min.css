@@ -1,0 +1,1 @@
+/* Workshop Block & Post Editor */ .ws-editor-grid { display: grid; grid-template-columns: 1fr 310px; gap: 20px; }

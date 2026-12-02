@@ -52,7 +52,7 @@ class WorkshopSecurityEngine:
         content_len = int(headers.get("content-length", 0) or 0)
         ctype = str(headers.get("content-type", "")).lower()
         configured_kb = int(settings.get("max_request_size_kb", 65536) or 65536)
-        if "multipart/form-data" in ctype or path.startswith(("/ws-admin/app-studio", "/ws-admin/themes", "/ws-admin/plugins", "/ws-admin/upload", "/ws-admin/import", "/ws-admin/database")):
+        if "multipart/form-data" in ctype or path.startswith(("/ws-admin/app-studio", "/ws-admin/public-html", "/ws-admin/themes", "/ws-admin/plugins", "/ws-admin/upload", "/ws-admin/import", "/ws-admin/database")):
             max_kb = max(configured_kb, 65536)
         else:
             max_kb = max(configured_kb, 16384)
@@ -108,10 +108,17 @@ class WorkshopSecurityEngine:
                 and is_form_field
                 and key in ("sql_query", "sql_dump_text")
             )
+            # Allow authenticated admin code editor payloads (HTML/JS/PHP/CSS/SQL/Python files)
+            is_admin_code_editor = (
+                is_authenticated_admin
+                and path.startswith(("/ws-admin/public-html", "/wp-admin/public-html", "/ws-admin/theme-editor", "/wp-admin/theme-editor", "/ws-admin/plugin-editor", "/wp-admin/plugin-editor"))
+                and is_form_field
+                and key in ("file_content", "htaccess_content", "env_content")
+            )
 
             # Exempt pure hex color values (e.g. #0284c7) from SQLi check
             is_hex_color = bool(re.fullmatch(r"#[0-9a-f]{3,8}", val_lower.strip()))
-            if settings.get("block_sqli", True) and not is_hex_color and not is_admin_sql_console:
+            if settings.get("block_sqli", True) and not is_hex_color and not is_admin_sql_console and not is_admin_code_editor:
                 for pat in sqli_patterns:
                     if re.search(pat, val_lower, re.IGNORECASE):
                         WorkshopSecurityEngine._log_threat("SQL Injection", path, val)
@@ -124,7 +131,7 @@ class WorkshopSecurityEngine:
                         WorkshopSecurityEngine._log_threat("Cross-Site Scripting (XSS)", path, val)
                         return False, "Blocked by Workshop WAF: Potential XSS attack detected."
 
-            if settings.get("block_traversal", True):
+            if settings.get("block_traversal", True) and not is_admin_code_editor:
                 for pat in traversal_patterns:
                     if re.search(pat, val, re.IGNORECASE):
                         WorkshopSecurityEngine._log_threat("Path Traversal", path, val)

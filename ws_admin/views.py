@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import re
+import secrets
 from pathlib import Path
 from typing import Any, Optional
 
@@ -21,8 +22,9 @@ from ws_admin.views_extra import (
     view_site_editor,
     view_theme_install,
 )
-from ws_compat.plugin_engine import install_plugin_zip, list_plugins, toggle_plugin
-from ws_compat.theme_engine import install_theme_zip, list_themes
+from ws_admin.views_public_html import handle_public_html_admin
+from ws_compat.plugin_engine import delete_plugin, install_plugin_zip, list_plugins, toggle_plugin
+from ws_compat.theme_engine import delete_theme, install_theme_zip, list_themes
 from ws_includes.auth import (
     create_application_password,
     current_user_can,
@@ -324,17 +326,34 @@ def handle_admin_request(
     # 7. Themes
     if sub == "/themes":
         if query.get("activate"):
-            slug = query["activate"]
-            update_option("stylesheet", slug)
-            update_option("template", slug)
-            update_option("ws_theme_variation", "default")
-            notice = f"Activated theme '{slug}'."
-        elif method == "POST" and "theme_zip" in files:
-            ok, msg = install_theme_zip(files["theme_zip"]["data"])
-            if ok:
-                notice = msg
+            if not current_user_can(current_user, "switch_themes"):
+                error = "You do not have permission to switch themes."
             else:
-                error = msg
+                slug = query["activate"]
+                update_option("stylesheet", slug)
+                update_option("template", slug)
+                update_option("ws_theme_variation", "default")
+                notice = f"Activated theme '{slug}'."
+        elif (method == "POST" and form.get("action") == "delete_theme") or query.get("delete"):
+            if not current_user_can(current_user, "switch_themes"):
+                error = "You do not have permission to delete themes."
+            else:
+                target_slug = str(form.get("theme") if method == "POST" else query.get("delete", "")).strip()
+                ok, msg = delete_theme(target_slug)
+                if ok:
+                    notice = msg
+                else:
+                    error = msg
+        elif method == "POST" and "theme_zip" in files:
+            if not current_user_can(current_user, "install_themes"):
+                error = "You do not have permission to install themes."
+            else:
+                raw_zip = files["theme_zip"].get("data") or files["theme_zip"].get("content", b"")
+                ok, msg = install_theme_zip(raw_zip)
+                if ok:
+                    notice = msg
+                else:
+                    error = msg
         return 200, "text/html; charset=utf-8", _view_themes(current_user, notice, error), {}
 
     # 7b. Theme Install
@@ -419,17 +438,37 @@ def handle_admin_request(
     # 11. Plugins
     if sub == "/plugins":
         if query.get("activate"):
-            toggle_plugin(query["activate"], True)
-            notice = f"Activated plugin '{query['activate']}'."
-        elif query.get("deactivate"):
-            toggle_plugin(query["deactivate"], False)
-            notice = f"Deactivated plugin '{query['deactivate']}'."
-        elif method == "POST" and "plugin_zip" in files:
-            ok, msg = install_plugin_zip(files["plugin_zip"]["data"])
-            if ok:
-                notice = msg
+            if not current_user_can(current_user, "activate_plugins"):
+                error = "You do not have permission to activate plugins."
             else:
-                error = msg
+                toggle_plugin(query["activate"], True)
+                notice = f"Activated plugin '{query['activate']}'."
+        elif query.get("deactivate"):
+            if not current_user_can(current_user, "activate_plugins"):
+                error = "You do not have permission to deactivate plugins."
+            else:
+                toggle_plugin(query["deactivate"], False)
+                notice = f"Deactivated plugin '{query['deactivate']}'."
+        elif (method == "POST" and form.get("action") == "delete_plugin") or query.get("delete"):
+            if not current_user_can(current_user, "activate_plugins"):
+                error = "You do not have permission to delete plugins."
+            else:
+                target_plugin = str(form.get("plugin") if method == "POST" else query.get("delete", "")).strip()
+                ok, msg = delete_plugin(target_plugin)
+                if ok:
+                    notice = msg
+                else:
+                    error = msg
+        elif method == "POST" and "plugin_zip" in files:
+            if not current_user_can(current_user, "install_plugins"):
+                error = "You do not have permission to install plugins."
+            else:
+                raw_zip = files["plugin_zip"].get("data") or files["plugin_zip"].get("content", b"")
+                ok, msg = install_plugin_zip(raw_zip)
+                if ok:
+                    notice = msg
+                else:
+                    error = msg
         return 200, "text/html; charset=utf-8", _view_plugins(current_user, notice, error), {}
 
     # 12. Plugin File Editor
@@ -449,7 +488,7 @@ def handle_admin_request(
         if method == "POST" and form.get("action") == "add_user":
             login = str(form.get("user_login", "")).strip()
             email = str(form.get("user_email", "")).strip()
-            pw = str(form.get("user_pass", "")).strip() or "workshop2026"
+            pw = str(form.get("user_pass", "")).strip() or secrets.token_urlsafe(12)
             role = str(form.get("user_role", "author"))
             display = str(form.get("display_name", "")).strip() or login
             if login and email:
@@ -526,6 +565,9 @@ def handle_admin_request(
     if sub == "/about":
         return 200, "text/html; charset=utf-8", _view_about(current_user, notice, error), {}
 
+    if sub == "/docs":
+        return 200, "text/html; charset=utf-8", _view_docs(current_user, notice, error), {}
+
     if sub in ("/widgets", "/widgets-form", "/widgets-form-blocks"):
         if method == "POST":
             widgets_cfg = {
@@ -576,6 +618,11 @@ def handle_admin_request(
                 notice = "Threat logs cleared."
         body = WorkshopSecurityEngine.get_security_admin_html()
         return 200, "text/html; charset=utf-8", render_admin_shell("Security", "settings", body, current_user, notice, error, active_submenu="security"), {}
+
+    if sub == "/public-html":
+        if not current_user_can(current_user, "manage_options"):
+            return 403, "text/html; charset=utf-8", render_admin_shell("Access Denied", "dashboard", "<div class='ws-card'><p>Administrator privileges required for Public html.</p></div>", current_user, "", "Forbidden"), {}
+        return handle_public_html_admin(method, current_user, query, form, files)
 
     if sub in ("/app-studio", "/baas-models", "/app-builder", "/api-keys"):
         if not current_user_can(current_user, "manage_options"):
@@ -1431,6 +1478,19 @@ def _view_themes(user: dict[str, Any], notice: str, error: str) -> str:
             if t["active"]
             else f'<a href="/ws-admin/themes?activate={esc_attr(t["slug"])}" class="ws-btn ws-btn-primary ws-btn-sm">Activate</a>'
         )
+        theme_confirm = f"Are you sure you want to permanently delete theme {t['name']}?"
+        delete_btn = (
+            ""
+            if t["active"]
+            else (
+                f'<form method="post" action="/ws-admin/themes" style="display:inline;margin:0;" '
+                f'onsubmit="return confirm({esc_attr(json.dumps(theme_confirm))});">'
+                f'<input type="hidden" name="action" value="delete_theme" />'
+                f'<input type="hidden" name="theme" value="{esc_attr(t["slug"])}" />'
+                f'<button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">Delete</button>'
+                f'</form>'
+            )
+        )
         cards += f"""
         <div class="ws-card" style="padding:0;overflow:hidden;display:flex;flex-direction:column;">
           <img src="{esc_url(shot)}" alt="{esc_attr(t['name'])}" style="width:100%;height:190px;object-fit:cover;border-bottom:1px solid #e2e8f0;" />
@@ -1443,11 +1503,12 @@ def _view_themes(user: dict[str, Any], notice: str, error: str) -> str:
               <div class="ws-muted" style="margin:4px 0 8px;">{esc_html(t['engine'])} · By {esc_html(t['author'])}</div>
               <p style="margin:0;font-size:13px;color:#475569;">{esc_html((t['description'] or '')[:140])}</p>
             </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:1px solid #f1f5f9;">
+            <div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:1px solid #f1f5f9;gap:8px;flex-wrap:wrap;">
               <span style="font-size:12.5px;font-weight:600;color:{'#15803d' if t['active'] else '#64748b'};">{'Active Theme' if t['active'] else 'Available'}</span>
-              <div style="display:flex;gap:8px;">
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                 {action_btn}
                 <a href="/ws-admin/theme-editor?theme={esc_attr(t['slug'])}" class="ws-btn ws-btn-sm">Files</a>
+                {delete_btn}
               </div>
             </div>
           </div>
@@ -1590,17 +1651,31 @@ def _view_plugins(user: dict[str, Any], notice: str, error: str) -> str:
             hooks_info.append(f"Shortcodes: {', '.join('[' + s + ']' for s in compat['shortcodes'][:4])}")
         compat_text = " · ".join(hooks_info) or "Standard module"
         toggle_link = (
-            f'<a href="/ws-admin/plugins?deactivate={esc_attr(pl["file"])}" style="color:#dc2626;">Deactivate</a>'
+            f'<a href="/ws-admin/plugins?deactivate={esc_attr(pl["file"])}" style="color:#b45309;font-weight:600;">Deactivate</a>'
             if pl["active"]
             else f'<a href="/ws-admin/plugins?activate={esc_attr(pl["file"])}" style="color:#15803d;font-weight:600;">Activate</a>'
+        )
+        confirm_msg = (
+            f"Plugin {pl['name']} is currently active. Deactivate and permanently delete it?"
+            if pl["active"]
+            else f"Are you sure you want to permanently delete plugin {pl['name']}?"
+        )
+        delete_form = (
+            f'<form method="post" action="/ws-admin/plugins" style="display:inline;margin:0;" '
+            f'onsubmit="return confirm({esc_attr(json.dumps(confirm_msg))});">'
+            f'<input type="hidden" name="action" value="delete_plugin" />'
+            f'<input type="hidden" name="plugin" value="{esc_attr(pl["file"])}" />'
+            f'<button type="submit" style="background:none;border:none;padding:0;color:#dc2626;font:inherit;font-weight:600;cursor:pointer;">Delete</button>'
+            f'</form>'
         )
         rows += f"""
         <tr style="{'background:#fffbeb;' if pl['active'] else ''}">
           <td>
             <strong>{esc_html(pl['name'])}</strong>
-            <div class="ws-row-actions">
+            <div class="ws-row-actions" style="display:flex;gap:10px;align-items:center;margin-top:4px;font-size:12.5px;">
               {toggle_link}
               <a href="/ws-admin/plugin-editor?file={esc_attr(pl['file'])}">Edit</a>
+              {delete_form}
             </div>
           </td>
           <td>
@@ -1967,20 +2042,196 @@ def _view_settings(tab: str, user: dict[str, Any], notice: str, error: str) -> s
 
 
 def _view_about(user: dict[str, Any], notice: str, error: str) -> str:
+    founder_name = "Delowar Hossen"
+    founder_title = "Founder & Chief Architect"
+    founder_email = "delowarhossenpathan@gmail.com"
+
+    software_modules = [
+        (
+            "1. Workshop Core CMS & Editorial Engine",
+            "Full-featured content publishing system built in Python with WordPress-compatible posts, pages, categories, tags, media library, comment moderation, role-based user permissions, WXR XML migration tools, automatic XML sitemaps, and RSS/RDF syndication.",
+        ),
+        (
+            "2. Full Site Editing (FSE) & Theme/Plugin Compatibility Bridge",
+            "Supports modern block themes, theme.json design tokens, customizer controls, widgets, navigation menus, font library, live code editors, plus one-click installation, activation, and clean removal of WordPress-compatible PHP themes and plugins.",
+        ),
+        (
+            "3. Studio — App Runtime, BaaS & Native OS Builder",
+            "Unified application studio featuring a built-in Laravel/Blade MVC compatibility bridge, dynamic Backend-as-a-Service (BaaS) data models, REST API collection endpoints (/ws-json/app/v1), API keys & webhooks manager, and desktop/OS software packaging tools.",
+        ),
+        (
+            "4. Public html — cPanel Web Hosting & Polyglot Runtime",
+            "Integrated cPanel-style File Manager with ZIP upload/extraction, code editor, permission management (chmod), custom domain & subdomain virtual-host routing, and a Universal Polyglot Backend supporting Python (WSGI/Flask/CGI), Node.js & npm, TypeScript/Bun, PHP & Laravel, C/C++ (GCC/G++), Perl, Bash, Go, Ruby, Rust, and Java—complete with per-project .env management, SQLite provisioning, package builders, and a managed background process supervisor with reverse proxy.",
+        ),
+        (
+            "5. Enterprise Database Manager & Multi-Dialect Engine",
+            "Built-in database administration console for browsing tables, inspecting schemas, executing queries, managing exports/repairs, and operating seamlessly across SQLite, PostgreSQL, and MySQL database backends.",
+        ),
+        (
+            "6. Workshop Security Shield & Web Application Firewall (WAF)",
+            "Real-time security layer guarding against SQL injection, cross-site scripting (XSS), directory traversal, unauthorized direct downloads of sensitive .db/.env/runtime directories, alongside PBKDF2-SHA256 authentication, Application Passwords, and threat logs.",
+        ),
+        (
+            "7. Headless REST API, Cron & Automation Ecosystem",
+            "Complete REST API (/ws-json & /wp-json), XML-RPC interoperability, scheduled Cron job manager, privacy compliance tools (data export/erasure), and health diagnostics for headless websites and connected mobile/desktop clients.",
+        ),
+    ]
+
+    software_cards_html = "".join(
+        f"""
+        <div style="border:1px solid #e2e8f0;border-radius:8px;padding:15px 17px;background:#f8fafc;">
+          <h4 style="margin:0 0 6px;font-size:14.5px;color:#0f172a;">{esc_html(title)}</h4>
+          <p style="margin:0;color:#475569;font-size:13.2px;line-height:1.58;">{esc_html(desc)}</p>
+        </div>
+        """
+        for title, desc in software_modules
+    )
+
     body = f"""
-    <div class="ws-page-header"><h1 class="ws-page-title">About Workshop {ws_config.WS_VERSION}</h1></div>
-    <div class="ws-card" style="max-width:860px;">
-      <div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap;margin-bottom:18px;">
-        <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop CMS" style="width:72px;height:72px;object-fit:contain;filter:drop-shadow(0 0 12px rgba(56,189,248,0.5));" />
-        <div>
-          <h2 style="margin:0 0 4px;">Workshop Open-Source CMS</h2>
-          <p class="ws-muted" style="margin:0;">Python {platform.python_version()} · Django-style MVC/MTV Architecture · WordPress {ws_config.WS_COMPAT_WP_VERSION} Theme &amp; Plugin Bridge</p>
+    <div class="ws-page-header">
+      <div>
+        <h1 class="ws-page-title">About Workshop {ws_config.WS_VERSION}</h1>
+        <p class="ws-muted" style="margin:4px 0 0;">Complete Software Overview, Founder Credits, Platform Potential &amp; Use Cases</p>
+      </div>
+      <div class="ws-tabs" style="margin-bottom:0;">
+        <a href="/ws-admin/about" class="ws-tab is-active">Overview</a>
+        <a href="/ws-admin/public-html" class="ws-tab">Public html</a>
+        <a href="/ws-admin/app-studio" class="ws-tab">Studio</a>
+        <a href="/ws-admin/site-health" class="ws-tab">Site Health</a>
+      </div>
+    </div>
+
+    <div class="ws-card" style="margin-bottom:20px;">
+      <div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap;margin-bottom:16px;">
+        <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop CMS" style="width:76px;height:76px;object-fit:contain;filter:drop-shadow(0 0 12px rgba(56,189,248,0.5));" />
+        <div style="flex:1;min-width:260px;">
+          <h2 style="margin:0 0 4px;">Workshop CMS &amp; Polyglot Application Platform</h2>
+          <p class="ws-muted" style="margin:0 0 8px;">Python {platform.python_version()} · Modular MVC/MTV Engine · WordPress {ws_config.WS_COMPAT_WP_VERSION} Compatibility · Universal App Hosting</p>
+          <div style="display:inline-flex;flex-wrap:wrap;gap:10px;align-items:center;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 14px;">
+            <span style="font-size:13px;color:#92400e;"><strong>Founder:</strong> {esc_html(founder_name)}</span>
+            <span style="color:#d97706;">•</span>
+            <span style="font-size:12.5px;color:#78350f;">{esc_html(founder_title)}</span>
+            <span style="color:#d97706;">•</span>
+            <span class="mono" style="font-size:12px;color:#92400e;">{esc_html(founder_email)}</span>
+          </div>
         </div>
       </div>
-      <p>Workshop is a free, open-source Content Management System written in Python under the GNU General Public License (GPLv2+). It brings WordPress's complete publishing experience, Full Site Editing block themes, classic PHP themes, shortcodes, hooks, and WXR portability into a clean Python codebase.</p>
+      <p style="margin:0;color:#334155;font-size:14px;line-height:1.68;">
+        <strong>Workshop</strong> is an all-in-one open-source Content Management System, Full-Stack Application Platform, and cPanel-grade Multi-Language Web Hosting Environment engineered in Python under the GNU General Public License (GPLv2+). Founded by <strong>{esc_html(founder_name)}</strong>, Workshop combines the familiar publishing power, block themes, and plugin ecosystem of WordPress with a modern Python runtime, headless BaaS data services, enterprise security shielding, and a multi-language hosting engine capable of compiling and running software projects inside a single unified dashboard.
+      </p>
+    </div>
+
+    <div class="ws-card" style="margin-bottom:20px;">
+      <h3 class="ws-card-title">Our Software Suite &amp; Built-In Platforms</h3>
+      <div class="ws-grid-2">
+        {software_cards_html}
+      </div>
+    </div>
+
+    <div class="ws-grid-2">
+      <div class="ws-card">
+        <h3 class="ws-card-title">Future Potential &amp; Strategic Capabilities</h3>
+        <ul style="margin:0;padding-left:18px;color:#334155;line-height:1.72;">
+          <li><strong>All-in-One Consolidation:</strong> Replaces separate CMS dashboards, shared hosting control panels, BaaS backends, and process managers with one cohesive Python-powered control plane.</li>
+          <li><strong>Polyglot Scalability:</strong> Capable of executing static sites, server-rendered Python/PHP/Laravel web apps, Node.js &amp; Bun microservices, and compiled C/C++ binaries side by side under domain/subdomain isolation.</li>
+          <li><strong>Cloud &amp; Enterprise Portability:</strong> Ready for WSGI/Gunicorn/Passenger deployment, containerized cloud hosting, multi-dialect relational databases (SQLite, PostgreSQL, MySQL), and automated backups.</li>
+          <li><strong>Rapid Product Velocity:</strong> Built-in schema modeling, instant REST endpoints, API keys, webhooks, and visual theme/code editors accelerate prototyping from idea to production in minutes.</li>
+          <li><strong>Ecosystem Interoperability:</strong> Seamlessly imports WordPress WXR archives, themes, and plugins while empowering developers with modern Python, JavaScript, and systems tooling.</li>
+        </ul>
+      </div>
+
+      <div class="ws-card">
+        <h3 class="ws-card-title">What Workshop Can Be Used For (Use Cases)</h3>
+        <ul style="margin:0;padding-left:18px;color:#334155;line-height:1.72;">
+          <li><strong>Blogs, News Portals &amp; Corporate Websites:</strong> Full editorial workflow, SEO sitemaps, block themes, custom menus, comments, and multi-author publishing roles.</li>
+          <li><strong>Multi-Project Web Hosting &amp; Client Portals:</strong> Host multiple independent websites or client apps inside <code>public_html</code>, each mapped to its own subdomain or custom domain.</li>
+          <li><strong>Full-Stack Software &amp; SaaS Applications:</strong> Run Python, Flask, Express/Node.js, React/Vite SPAs, TypeScript/Bun, or Laravel MVC web apps with isolated <code>.env</code> secrets and SQLite databases.</li>
+          <li><strong>Headless CMS &amp; Mobile App Backends:</strong> Power iOS, Android, or Jamstack frontends using authenticated REST endpoints, custom BaaS models, and webhook integrations.</li>
+          <li><strong>Developer Sandboxes &amp; Educational Coding Labs:</strong> Write, compile, and run C, C++, Python, Perl, Node.js, and TypeScript programs directly from the built-in browser code editor.</li>
+          <li><strong>E-Commerce, Portfolios &amp; Internal Business Tools:</strong> Build company intranets, dashboards, inventory tools, agency landing pages, and packaged desktop utilities from one platform.</li>
+        </ul>
+      </div>
     </div>
     """
     return render_admin_shell("About Workshop", "dashboard", body, user, notice, error, active_submenu="about")
+
+
+def _view_docs(user: dict[str, Any], notice: str, error: str) -> str:
+    sections = [
+        (
+            "01. Getting Started & Dashboard Navigation",
+            "Welcome to Workshop CMS. The sidebar provides instant access to all core platform features. "
+            "Use the collapse button at the bottom of the sidebar to toggle between full menu labels and icon-only mode with floating hover flyouts. "
+            "The topbar includes quick links to visit your live site, create a new post, open the Site Editor, or manage your admin profile.",
+        ),
+        (
+            "02. Publishing Content (Posts, Pages & Gutenberg Editor)",
+            "Navigate to Posts or Pages in the sidebar to create, edit, or organize content. "
+            "Workshop supports the Gutenberg block editor, categories, tags, featured images, revisions, and WXR XML import/export. "
+            "All content is stored securely in your database and rendered instantly through active themes.",
+        ),
+        (
+            "03. Managing Appearance, Themes & Full Site Editing (FSE)",
+            "Under Appearance, you can switch active themes, install new WordPress block or classic themes from ZIP archives, "
+            "customize site identity, manage navigation menus and widgets, or use the visual Site Editor (FSE) to design page templates.",
+        ),
+        (
+            "04. Studio — App Runtime, BaaS Data Models & OS Builder",
+            "The Studio menu is your gateway to full-stack application development. "
+            "Use App Runtime to manage Laravel and Python applications, configure Backend-as-a-Service (BaaS) relational models and REST API endpoints (/ws-json/app/v1), "
+            "generate API keys and webhooks, and use the Desktop & OS Builder to export self-contained native setup binaries (Windows .exe, macOS .dmg, Linux .deb/.AppImage).",
+        ),
+        (
+            "05. Public html — cPanel Hosting & Polyglot Runtime",
+            "The Public html manager gives you full cPanel-grade control over your web root. "
+            "Upload ZIP packages, manage files, edit code, configure domain/subdomain bindings, and run multi-language backends "
+            "(Python, Node.js, TypeScript, PHP/Laravel, C/C++, Go, Rust, Ruby, Perl) with isolated .env files and background process supervision.",
+        ),
+        (
+            "06. Database Manager & Multi-Dialect Setup",
+            "Go to Tools → Database Manager or Settings → Database & Setup to connect Workshop to SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, or Oracle. "
+            "Test connections live, inspect WordPress 12-table schema parity, execute SQL queries, and manage database profiles.",
+        ),
+        (
+            "07. Enterprise Security Shield & WAF",
+            "Workshop includes a built-in Web Application Firewall (WAF) that protects against SQL injection, XSS, and directory traversal. "
+            "Manage users, roles, application passwords, session security, and security logs from the Settings → Security screen.",
+        ),
+    ]
+
+    cards_html = "".join(
+        f"""
+        <div class="ws-card" style="margin-bottom:16px;">
+          <h3 class="ws-card-title" style="color:#0284c7;margin-bottom:8px;">{esc_html(title)}</h3>
+          <p style="margin:0;color:#334155;font-size:13.8px;line-height:1.65;">{esc_html(desc)}</p>
+        </div>
+        """
+        for title, desc in sections
+    )
+
+    body = f"""
+    <div class="ws-page-header">
+      <div>
+        <h1 class="ws-page-title">Platform Documentation &amp; User Manual</h1>
+        <p class="ws-muted" style="margin:4px 0 0;">Comprehensive A-to-Z Guide on Using Workshop CMS, Studio, Hosting Runtimes &amp; Feature Locations</p>
+      </div>
+      <div class="ws-tabs" style="margin-bottom:0;">
+        <a href="/ws-admin/docs" class="ws-tab is-active">User Manual &amp; Docs</a>
+        <a href="/ws-admin/about" class="ws-tab">About Platform</a>
+        <a href="/ws-admin/site-health" class="ws-tab">Site Health</a>
+      </div>
+    </div>
+
+    <div class="ws-card" style="margin-bottom:20px;background:linear-gradient(135deg,#0f172a 0%,#1e293b 100%);color:#fff;border:none;">
+      <h2 style="margin:0 0 8px;font-size:20px;color:#f8fafc;">Mastering Workshop CMS Platform</h2>
+      <p style="margin:0;color:#cbd5e1;font-size:14px;line-height:1.6;">
+        This dynamic manual outlines every feature, module, and capability available in your dashboard. Use the sidebar navigation to jump directly to any tool or hosting environment.
+      </p>
+    </div>
+
+    {cards_html}
+    """
+    return render_admin_shell("Platform Docs", "dashboard", body, user, notice, error, active_submenu="docs")
 
 
 def _view_widgets(user: dict[str, Any], notice: str, error: str) -> str:

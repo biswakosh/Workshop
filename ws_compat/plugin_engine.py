@@ -214,3 +214,38 @@ def install_plugin_zip(raw_bytes: bytes) -> tuple[bool, str]:
             shutil.copyfileobj(src, out)
 
     return True, f"Plugin '{slug}' installed successfully and ready to activate."
+
+
+def delete_plugin(plugin_file: str) -> tuple[bool, str]:
+    """Deactivate (if active) and permanently delete an installed plugin file or folder."""
+    cleaned = str(plugin_file or "").strip().replace("\\", "/")
+    if not cleaned or cleaned == "index.php" or cleaned.startswith("/") or ".." in Path(cleaned).parts:
+        return False, "Invalid plugin identifier."
+
+    root = _plugins_root().resolve()
+    rel_path = Path(cleaned)
+
+    # Determine whether plugin is a directory-based plugin or top-level single file
+    if len(rel_path.parts) > 1:
+        target = (root / rel_path.parts[0]).resolve()
+        if target.parent != root or not target.is_dir():
+            return False, f"Plugin folder '{rel_path.parts[0]}' not found."
+        is_dir = True
+    else:
+        target = (root / cleaned).resolve()
+        if target.parent != root or not target.exists():
+            return False, f"Plugin '{cleaned}' not found."
+        is_dir = target.is_dir()
+
+    # Deactivate if currently active
+    active = get_active_plugins()
+    if cleaned in active:
+        toggle_plugin(cleaned, False)
+
+    if is_dir:
+        shutil.rmtree(target)
+    else:
+        target.unlink()
+
+    load_active_plugins()
+    return True, f"Plugin '{cleaned}' deleted permanently."

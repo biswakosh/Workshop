@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_CONTENTS="$(cd "$(dirname "$0")/.." && pwd)"
+APP_BUNDLE="$(dirname "$APP_CONTENTS")"
+MACOS_DIR="$(dirname "$APP_BUNDLE")"
+ROOT_DIR="$(cd "$MACOS_DIR/../.." && pwd)"
+
+if [[ -f "$APP_CONTENTS/Resources/app/Desktop/workshop_desktop.py" ]]; then
+  exec python3 "$APP_CONTENTS/Resources/app/Desktop/workshop_desktop.py" "$@"
+elif [[ -f "$ROOT_DIR/Desktop/workshop_desktop.py" ]]; then
+  exec python3 "$ROOT_DIR/Desktop/workshop_desktop.py" "$@"
+else
+  osascript -e 'display alert "Workshop CMS" message "Please place Workshop CMS inside the repository folder or build the standalone .dmg bundle."'
+  exit 1
+fi

@@ -28,6 +28,50 @@ from ws_includes.hooks import (
     render_enqueued_head_assets,
 )
 from ws_includes.query import WS_Query, get_comments_for_post, get_terms
+from ws_admin.views_public_html import get_public_html_settings, list_public_html_projects
+
+
+def _render_public_html_showcase_html() -> str:
+    cfg = get_public_html_settings()
+    if not cfg.get("show_on_homepage", True):
+        return ""
+    projects = list_public_html_projects()
+    if not projects:
+        return '<div class="ws-card" style="text-align:center;padding:2rem;"><p class="ws-muted">No software or app projects uploaded in public_html yet. Visit <a href="/ws-admin/public-html">Admin → Public html</a> to upload and host your apps.</p></div>'
+
+    cards = ""
+    for p in projects:
+        badge = '<span style="background:#e0f2fe;color:#0369a1;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;">Folder</span>' if p["is_dir"] else ('<span style="background:#fef3c7;color:#b45309;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;">Archive</span>' if p["is_zip"] else '<span style="background:#f1f5f9;color:#475569;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;">File</span>')
+        cards += f"""
+        <div class="ws-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:12px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:20px;">
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              {badge}
+              <span class="ws-muted tabular-nums" style="font-size:12px;">{p['size_kb']} KB</span>
+            </div>
+            <h3 style="margin:0 0 6px;font-size:18px;font-weight:700;"><a href="{esc_url(p['url'])}" target="_blank" style="color:#0f172a;text-decoration:none;">{esc_html(p['name'])} ↗</a></h3>
+            <p class="ws-muted" style="margin:0;font-size:13.5px;line-height:1.5;">Hosted inside public_html. Ready to execute and run live in browser.</p>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:8px;">
+            <a href="{esc_url(p['url'])}" target="_blank" class="ws-btn ws-btn-primary ws-btn-sm" style="flex:1;text-align:center;box-sizing:border-box;background:#0f172a;color:#fff;padding:8px 12px;border-radius:6px;text-decoration:none;font-weight:600;">Launch Project ↗</a>
+            <a href="/ws-admin/public-html" class="ws-btn ws-btn-sm" style="background:#f1f5f9;color:#0f172a;padding:8px 12px;border-radius:6px;text-decoration:none;font-weight:600;border:1px solid #cbd5e1;">Manage</a>
+          </div>
+        </div>
+        """
+    return f"""
+    <div style="margin:2.5rem 0;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+        <div>
+          <h2 style="margin:0;font-size:1.5rem;font-weight:800;letter-spacing:-0.02em;">public_html — Hosted Software &amp; Apps</h2>
+          <p class="ws-muted" style="margin:4px 0 0;font-size:0.95rem;">Projects and software hosted in your public_html workspace directory.</p>
+        </div>
+        <a href="/ws-admin/public-html" class="ws-btn ws-btn-primary" style="background:#0284c7;color:#fff;padding:8px 16px;border-radius:6px;text-decoration:none;font-weight:600;font-size:13.5px;">+ Upload Project</a>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(280px, 1fr));gap:18px;">
+        {cards}
+      </div>
+    </div>
+    """
 
 
 def _themes_root() -> Path:
@@ -163,6 +207,25 @@ def install_theme_zip(raw_bytes: bytes) -> tuple[bool, str]:
             shutil.copyfileobj(src, out)
 
     return True, f"Theme '{slug}' installed successfully and is ready to activate."
+
+
+def delete_theme(slug: str) -> tuple[bool, str]:
+    """Delete an installed theme directory if it is not the active theme."""
+    cleaned = str(slug or "").strip()
+    if not cleaned or not re.fullmatch(r"[a-zA-Z0-9_-]+", cleaned):
+        return False, "Invalid theme slug."
+
+    active_slug = str(get_option("stylesheet", ws_config.WS_DEFAULT_THEME))
+    if cleaned == active_slug:
+        return False, f"Cannot delete active theme '{cleaned}'. Activate another theme first."
+
+    root = _themes_root().resolve()
+    target = (root / cleaned).resolve()
+    if target.parent != root or not target.is_dir():
+        return False, f"Theme '{cleaned}' was not found."
+
+    shutil.rmtree(target)
+    return True, f"Theme '{cleaned}' deleted permanently."
 
 
 def _compile_theme_json_css(theme_dir: Path, theme_slug: str) -> str:
@@ -489,13 +552,18 @@ def _render_block_template(
     if single_post:
         out = _render_single_post_tokens(out, single_post, site_ctx, preview_mode=False)
 
-    # 7. Dynamic Widget Blocks (latest-posts, categories, tag-cloud)
+    # 7. Dynamic Widget Blocks (latest-posts, categories, tag-cloud, public-html-projects)
     out = re.sub(
         r"<!--\s*wp:latest-posts(?:\s+\{.*?\})?\s*/-->",
         lambda _m: '<ul class="wp-block-latest-posts">' + "".join(
             f'<li><a href="{esc_url(po["permalink"])}">{esc_html(po["post_title"])}</a></li>'
             for po in WS_Query(post_type="post", posts_per_page=5).posts
         ) + "</ul>",
+        out,
+    )
+    out = re.sub(
+        r"<!--\s*wp:public-html-projects(?:\s+\{.*?\})?\s*/-->",
+        lambda _m: _render_public_html_showcase_html(),
         out,
     )
     out = re.sub(

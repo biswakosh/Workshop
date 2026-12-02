@@ -1,0 +1,53 @@
+/*
+Theme Name: Workshop Studio
+Theme URI: https://workshop-cms.org/themes/workshop-studio/
+Author: Workshop Core Team
+Author URI: https://workshop-cms.org
+Description: The flagship open-source editorial theme for Workshop CMS. Engineered with clean geometric typography, warm amber accents, and full Gutenberg block-template compatibility.
+Version: 1.0.0
+Requires at least: 6.7
+License: GNU General Public License v2 or later
+Text Domain: workshop-studio
+Tags: one-column, custom-colors, custom-menu, custom-logo, full-site-editing, block-patterns, style-variations, blog, editorial
+*/
+
+.theme-workshop-studio .ws-header-wrap {
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  background: rgba(255, 255, 255, 0.94);
+}
+.theme-workshop-studio .wp-block-site-title {
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-weight: 800;
+  font-size: 1.35rem;
+  letter-spacing: -0.03em;
+}
+.theme-workshop-studio .wp-block-post-title {
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-weight: 700;
+}
+.theme-workshop-studio .ws-hero-card {
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  padding: 2.5rem 0 2rem;
+  margin-bottom: 2.5rem;
+}
+.theme-workshop-studio .ws-hero-kicker {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ws-accent);
+  margin: 0 0 0.75rem;
+}
+.theme-workshop-studio .ws-hero-heading {
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-size: clamp(2rem, 3.8vw, 3.1rem);
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  margin: 0 0 0.75rem;
+  max-width: 24ch;
+}
+.theme-workshop-studio .wp-block-post {
+  padding-bottom: 2.75rem;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.07);
+}
+.theme-workshop-studio .wp-block-post:last-child {
+  border-bottom: none;
+}

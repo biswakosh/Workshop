@@ -35,9 +35,14 @@ def bootstrap_workshop(force: bool = False) -> None:
     ws_config.WS_PLUGINS_DIR.mkdir(parents=True, exist_ok=True)
     ws_config.WS_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Initialize relational database tables & seed starter content
-    init_schema()
-    seed_initial_data()
+    # Initialize relational database tables if DB is already configured
+    try:
+        init_schema()
+    except Exception:
+        pass
+    # Note: seed_initial_data() is intentionally executed during the installation wizard
+    # (/ws-admin/install) so that fresh cPanel public_html uploads remain uninstalled
+    # until the user chooses their database and sets up their admin account.
 
     # Load active Workshop Python & WordPress PHP plugins
     load_active_plugins()

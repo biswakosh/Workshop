@@ -26,6 +26,9 @@ def ws_main(
     Mirrors `wp()` + `template-loader.php` inside `wp-blog-header.php`.
     """
     load_workshop()
+    from ws_includes.db import is_site_installed
+    if not is_site_installed():
+        return 302, "text/html", "", {"Location": "/ws-admin/install"}
     do_action("ws", path, query)
 
     if not use_themes:

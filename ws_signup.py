@@ -33,7 +33,7 @@ def handle_signup(method: str, query: dict[str, str], form: dict[str, Any]) -> t
     if method == "POST":
         uname = str(form.get("user_login", "")).strip()
         email = str(form.get("user_email", "")).strip()
-        pw = str(form.get("user_pass", "")).strip() or "workshop2026"
+        pw = str(form.get("user_pass", "")).strip() or secrets.token_urlsafe(12)
         role = str(get_option("default_role", "subscriber"))
         if not uname or not email:
             return (

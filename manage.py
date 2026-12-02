@@ -8,8 +8,13 @@ Usage:
 """
 
 import sys
+import tempfile
 import traceback
 from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
 from workshop.server import boot_workshop, run_server
 
@@ -37,8 +42,9 @@ def _parse_addr(args: list[str]) -> tuple[str, int]:
 
 
 def main() -> None:
+    boot_log = Path(tempfile.gettempdir()) / "workshop-boot.log"
     try:
-        Path("/tmp/workshop-boot.log").write_text(f"argv={sys.argv}\n", encoding="utf-8")
+        boot_log.write_text(f"argv={sys.argv}\nroot={ROOT_DIR}\n", encoding="utf-8")
     except Exception:
         pass
 
@@ -51,7 +57,7 @@ def main() -> None:
             run_server(host, port)
         except Exception:
             try:
-                with open("/tmp/workshop-boot.log", "a", encoding="utf-8") as f:
+                with open(boot_log, "a", encoding="utf-8") as f:
                     traceback.print_exc(file=f)
             except Exception:
                 pass

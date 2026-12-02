@@ -44,6 +44,14 @@ def handle_install(
         db_reachable = False
         error = f"Database not yet initialized ({ws_config.WS_DB_ENGINE}): {exc}"
 
+    # Allow administrators to reset to uninstalled state for testing the 5-minute install wizard
+    if installed and current_user and current_user.get("user_role") == "administrator":
+        if (method == "POST" and form.get("action") == "reset_install") or query.get("action") == "reset_install":
+            p = ws_config.WS_TABLE_PREFIX
+            wsdb.execute(f"DELETE FROM {p}users")
+            wsdb.execute(f"DELETE FROM {p}usermeta")
+            return 302, "text/html", "", {"Location": "/ws-admin/install"}
+
     if not installed and method == "POST":
         site_title = str(form.get("site_title", "")).strip() or "Workshop"
         admin_user = str(form.get("user_login", "")).strip() or "admin"
@@ -114,7 +122,11 @@ def handle_install(
                 <h1 class="ws-page-title">Workshop Installation &amp; Database Overview</h1>
                 <p class="ws-muted" style="margin:4px 0 0;">Site installed and connected to {esc_html(engine_label)}.</p>
               </div>
-              <div style="display:flex;gap:8px;">
+              <div style="display:flex;gap:8px;align-items:center;">
+                <form method="POST" action="/ws-admin/install" style="margin:0;" onsubmit="return confirm('Reset site to uninstalled state to test first-time installation?');">
+                  <input type="hidden" name="action" value="reset_install" />
+                  <button type="submit" class="ws-btn" style="color:#b91c1c;border-color:#fca5a5;background:#fff5f5;">Reset to Uninstalled</button>
+                </form>
                 <a href="/ws-admin/setup-config" class="ws-btn">Switch / Migrate Database</a>
                 <a href="/ws-admin/database" class="ws-btn ws-btn-primary">Open Database Manager</a>
               </div>

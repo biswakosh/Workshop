@@ -22,6 +22,132 @@ ADMIN_COLOR_SCHEMES: dict[str, dict[str, str]] = {
 }
 
 
+def _nav_icon_svg(key: str) -> str:
+    """Return a colorful, premium multi-tone gradient SVG icon for each sidebar option."""
+    if key == "dashboard":
+        inner = (
+            '<defs><linearGradient id="ws_g_dash" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#6366f1"/>'
+            '</linearGradient></defs>'
+            '<rect x="3" y="3" width="8" height="10" rx="2" fill="url(#ws_g_dash)"/>'
+            '<rect x="13" y="3" width="8" height="6" rx="2" fill="#fbbf24"/>'
+            '<rect x="13" y="11" width="8" height="10" rx="2" fill="#34d399"/>'
+            '<rect x="3" y="15" width="8" height="6" rx="2" fill="#f472b6"/>'
+        )
+    elif key == "posts":
+        inner = (
+            '<defs><linearGradient id="ws_g_post" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#fbbf24"/><stop offset="100%" stop-color="#f97316"/>'
+            '</linearGradient></defs>'
+            '<path d="M4 20h16" stroke="#94a3b8" stroke-width="2" stroke-linecap="round"/>'
+            '<path d="M16.5 3.5a2.2 2.2 0 0 1 3.1 3.1L8.2 18l-4.2 1 1-4.2Z" fill="url(#ws_g_post)" stroke="#fef3c7" stroke-width="1.2" stroke-linejoin="round"/>'
+            '<path d="M14.5 5.5l3.1 3.1" stroke="#fff7ed" stroke-width="1.4"/>'
+        )
+    elif key == "media":
+        inner = (
+            '<defs><linearGradient id="ws_g_med" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#34d399"/><stop offset="100%" stop-color="#06b6d4"/>'
+            '</linearGradient></defs>'
+            '<rect x="2.5" y="3.5" width="19" height="17" rx="3" fill="#0f172a" fill-opacity="0.35" stroke="url(#ws_g_med)" stroke-width="1.8"/>'
+            '<circle cx="8.5" cy="8.5" r="2" fill="#fde047"/>'
+            '<path d="m21 15.5-4.2-4.2a1.8 1.8 0 0 0-2.6 0L6.5 19" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
+        )
+    elif key == "pages":
+        inner = (
+            '<defs><linearGradient id="ws_g_page" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#c084fc"/><stop offset="100%" stop-color="#7c3aed"/>'
+            '</linearGradient></defs>'
+            '<path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5Z" fill="url(#ws_g_page)" fill-opacity="0.28" stroke="#c084fc" stroke-width="1.7" stroke-linejoin="round"/>'
+            '<path d="M14 2v5h5" stroke="#e9d5ff" stroke-width="1.6" stroke-linejoin="round" fill="none"/>'
+            '<path d="M8 12h8M8 16h5" stroke="#fde047" stroke-width="1.8" stroke-linecap="round"/>'
+        )
+    elif key == "comments":
+        inner = (
+            '<defs><linearGradient id="ws_g_cmt" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#f472b6"/><stop offset="100%" stop-color="#e11d48"/>'
+            '</linearGradient></defs>'
+            '<path d="M21 14a2.5 2.5 0 0 1-2.5 2.5H8l-4.5 4V5.5A2.5 2.5 0 0 1 6 3h12.5A2.5 2.5 0 0 1 21 5.5Z" fill="url(#ws_g_cmt)" fill-opacity="0.3" stroke="#f472b6" stroke-width="1.7" stroke-linejoin="round"/>'
+            '<circle cx="8.5" cy="9.8" r="1.2" fill="#fef08a"/><circle cx="12" cy="9.8" r="1.2" fill="#ffffff"/><circle cx="15.5" cy="9.8" r="1.2" fill="#7dd3fc"/>'
+        )
+    elif key == "appearance":
+        inner = (
+            '<defs><linearGradient id="ws_g_app" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#fb7185"/><stop offset="50%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#38bdf8"/>'
+            '</linearGradient></defs>'
+            '<path d="M12 2.5C6.8 2.5 2.5 6.8 2.5 12S6.8 21.5 12 21.5c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1a1.6 1.6 0 0 1 1.6-1.6h2c2.8 0 5.1-2.3 5.1-5.1C21.5 6.2 17.2 2.5 12 2.5z" fill="#1e293b" fill-opacity="0.45" stroke="url(#ws_g_app)" stroke-width="1.8"/>'
+            '<circle cx="8.2" cy="8.5" r="1.4" fill="#fb7185"/>'
+            '<circle cx="12.8" cy="6.8" r="1.4" fill="#facc15"/>'
+            '<circle cx="16.8" cy="9.8" r="1.4" fill="#38bdf8"/>'
+            '<circle cx="7.4" cy="13.2" r="1.4" fill="#34d399"/>'
+        )
+    elif key == "plugins":
+        inner = (
+            '<defs><linearGradient id="ws_g_plg" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#2dd4bf"/><stop offset="100%" stop-color="#10b981"/>'
+            '</linearGradient></defs>'
+            '<path d="M9 3v4M15 3v4M12 17v4" stroke="#fde047" stroke-width="2" stroke-linecap="round"/>'
+            '<path d="M6.5 7.5h11v4.2a5.5 5.5 0 0 1-11 0Z" fill="url(#ws_g_plg)" fill-opacity="0.32" stroke="#2dd4bf" stroke-width="1.8" stroke-linejoin="round"/>'
+        )
+    elif key == "app-studio":
+        inner = (
+            '<defs><linearGradient id="ws_g_stu" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#22d3ee"/><stop offset="100%" stop-color="#a855f7"/>'
+            '</linearGradient></defs>'
+            '<path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round"/>'
+            '<rect x="4.5" y="4.5" width="15" height="15" rx="2.5" fill="url(#ws_g_stu)" fill-opacity="0.28" stroke="url(#ws_g_stu)" stroke-width="1.8"/>'
+            '<rect x="8.8" y="8.8" width="6.4" height="6.4" rx="1.2" fill="#fbbf24"/>'
+        )
+    elif key == "public-html":
+        inner = (
+            '<defs><linearGradient id="ws_g_pub" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#10b981"/>'
+            '</linearGradient></defs>'
+            '<circle cx="12" cy="12" r="9.5" fill="url(#ws_g_pub)" fill-opacity="0.26" stroke="#38bdf8" stroke-width="1.8"/>'
+            '<ellipse cx="12" cy="12" rx="4.2" ry="9.5" fill="none" stroke="#34d399" stroke-width="1.5"/>'
+            '<path d="M3 12h18" stroke="#fde047" stroke-width="1.6" stroke-linecap="round"/>'
+        )
+    elif key == "users":
+        inner = (
+            '<defs><linearGradient id="ws_g_usr" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#fbbf24"/><stop offset="100%" stop-color="#fb7185"/>'
+            '</linearGradient></defs>'
+            '<circle cx="9.2" cy="7.5" r="3.4" fill="url(#ws_g_usr)" fill-opacity="0.4" stroke="#fbbf24" stroke-width="1.7"/>'
+            '<path d="M3 20.5v-1.6a4.4 4.4 0 0 1 4.4-4.4h3.6a4.4 4.4 0 0 1 4.4 4.4v1.6" fill="url(#ws_g_usr)" fill-opacity="0.24" stroke="#fb7185" stroke-width="1.7" stroke-linecap="round"/>'
+            '<circle cx="16.8" cy="8.2" r="2.3" stroke="#38bdf8" stroke-width="1.6" fill="none"/>'
+            '<path d="M18.2 14.8a3.8 3.8 0 0 1 3 3.7v1.5" stroke="#38bdf8" stroke-width="1.6" stroke-linecap="round" fill="none"/>'
+        )
+    elif key == "tools":
+        inner = (
+            '<defs><linearGradient id="ws_g_tls" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#fb923c"/><stop offset="100%" stop-color="#facc15"/>'
+            '</linearGradient></defs>'
+            '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.5-3.5a5.8 5.8 0 0 1-7.7 7.7l-6.6 6.6a2.1 2.1 0 0 1-3-3l6.6-6.6a5.8 5.8 0 0 1 7.7-7.7Z" fill="url(#ws_g_tls)" fill-opacity="0.34" stroke="#fbbf24" stroke-width="1.7" stroke-linejoin="round"/>'
+        )
+    elif key == "settings":
+        inner = (
+            '<defs><linearGradient id="ws_g_set" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#60a5fa"/><stop offset="100%" stop-color="#a78bfa"/>'
+            '</linearGradient></defs>'
+            '<path d="M12.2 2.5h-.4a1.8 1.8 0 0 0-1.8 1.8v.2a1.8 1.8 0 0 1-1 1.6l-.4.2a1.8 1.8 0 0 1-1.9 0l-.1-.1a1.8 1.8 0 0 0-2.5.7l-.2.3a1.8 1.8 0 0 0 .7 2.5l.1.1a1.8 1.8 0 0 1 .9 1.6v.4a1.8 1.8 0 0 1-.9 1.6l-.1.1a1.8 1.8 0 0 0-.7 2.5l.2.3a1.8 1.8 0 0 0 2.5.7l.1-.1a1.8 1.8 0 0 1 1.9 0l.4.2a1.8 1.8 0 0 1 1 1.6v.2a1.8 1.8 0 0 0 1.8 1.8h.4a1.8 1.8 0 0 0 1.8-1.8v-.2a1.8 1.8 0 0 1 1-1.6l.4-.2a1.8 1.8 0 0 1 1.9 0l.1.1a1.8 1.8 0 0 0 2.5-.7l.2-.3a1.8 1.8 0 0 0-.7-2.5l-.1-.1a1.8 1.8 0 0 1-.9-1.6v-.4a1.8 1.8 0 0 1 .9-1.6l.1-.1a1.8 1.8 0 0 0 .7-2.5l-.2-.3a1.8 1.8 0 0 0-2.5-.7l-.1.1a1.8 1.8 0 0 1-1.9 0l-.4-.2a1.8 1.8 0 0 1-1-1.6v-.2a1.8 1.8 0 0 0-1.8-1.8Z" fill="url(#ws_g_set)" fill-opacity="0.32" stroke="#93c5fd" stroke-width="1.6"/>'
+            '<circle cx="12" cy="12" r="3" fill="#fde047"/>'
+        )
+    else:
+        inner = (
+            '<defs><linearGradient id="ws_g_ext" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#fb923c"/><stop offset="100%" stop-color="#f43f5e"/>'
+            '</linearGradient></defs>'
+            '<path d="M20.5 8a2 2 0 0 0-1-1.7l-6.5-3.7a2 2 0 0 0-2 0L4.5 6.3A2 2 0 0 0 3.5 8v8a2 2 0 0 0 1 1.7l6.5 3.7a2 2 0 0 0 2 0l6.5-3.7a2 2 0 0 0 1-1.7Z" fill="url(#ws_g_ext)" fill-opacity="0.3" stroke="#fb923c" stroke-width="1.7"/>'
+            '<path d="m3.8 7 8.2 4.7L20.2 7M12 21.5V11.7" stroke="#fde047" stroke-width="1.5"/>'
+        )
+
+    return (
+        '<span class="ws-nav-icon-badge">'
+        '<svg class="ws-nav-icon" width="18" height="18" viewBox="0 0 24 24" '
+        f'fill="none" aria-hidden="true">{inner}</svg>'
+        '</span>'
+    )
+
+
 def render_admin_shell(
     page_title: str,
     active_menu: str,
@@ -48,6 +174,7 @@ def render_admin_shell(
         ("dashboard", "Dashboard", "/ws-admin/", [
             ("dashboard", "Home", "/ws-admin/"),
             ("about", "About Workshop", "/ws-admin/about"),
+            ("docs", "Platform Docs & Manual", "/ws-admin/docs"),
             ("site-health", "Site Health", "/ws-admin/site-health"),
         ]),
         ("posts", "Posts", "/ws-admin/edit", [
@@ -80,11 +207,16 @@ def render_admin_shell(
             ("plugin-install", "Add New Plugin", "/ws-admin/plugin-install"),
             ("plugin-editor", "Plugin File Editor", "/ws-admin/plugin-editor"),
         ]),
-        ("app-studio", "App Studio", "/ws-admin/app-studio", [
+        ("app-studio", "Studio", "/ws-admin/app-studio", [
             ("app-studio", "App Runtime (Laravel / Py)", "/ws-admin/app-studio"),
             ("baas-models", "Backend Data Models", "/ws-admin/baas-models"),
             ("app-builder", "Desktop & OS Builder", "/ws-admin/app-builder"),
             ("api-keys", "API Keys & Webhooks", "/ws-admin/api-keys"),
+        ]),
+        ("public-html", "Public html", "/ws-admin/public-html", [
+            ("files", "File Manager", "/ws-admin/public-html"),
+            ("settings", "cPanel & Domain Settings", "/ws-admin/public-html?tab=settings"),
+            ("runtime", "Backend & Runtimes", "/ws-admin/public-html?tab=runtime"),
         ]),
         ("users", "Users", "/ws-admin/users", [
             ("all-users", "All Users", "/ws-admin/users"),
@@ -122,19 +254,44 @@ def render_admin_shell(
     sidebar_items = []
     for key, label, href, subs in nav_groups:
         is_active = active_menu == key
+        icon_svg = _nav_icon_svg(key)
         sub_html = ""
-        if subs and is_active:
-            sub_links = "".join(
-                f'<a href="{esc_url(shref)}" class="ws-subnav-link {"is-current" if active_submenu == skey else ""}">{esc_html(slabel)}</a>'
+        flyout_subs_html = ""
+        if subs:
+            flyout_links = "".join(
+                f'<a href="{esc_url(shref)}" class="ws-flyout-link {"is-current" if (is_active and active_submenu == skey) else ""}">{esc_html(slabel)}</a>'
                 for skey, slabel, shref in subs
             )
-            sub_html = f'<div class="ws-subnav">{sub_links}</div>'
+            flyout_subs_html = f'<div class="ws-flyout-subs">{flyout_links}</div>'
+            if is_active:
+                sub_links = "".join(
+                    f'<a href="{esc_url(shref)}" class="ws-subnav-link {"is-current" if active_submenu == skey else ""}">{esc_html(slabel)}</a>'
+                    for skey, slabel, shref in subs
+                )
+                sub_html = f'<div class="ws-subnav">{sub_links}</div>'
+        flyout_html = (
+            f'<div class="ws-flyout" role="menu">'
+            f'<a href="{esc_url(href)}" class="ws-flyout-title">{esc_html(label)}</a>'
+            f'{flyout_subs_html}'
+            f'</div>'
+        )
         sidebar_items.append(
             f'<div class="ws-nav-group">'
-            f'<a href="{esc_url(href)}" class="ws-nav-link {"is-active" if is_active else ""}">{esc_html(label)}</a>'
+            f'<a href="{esc_url(href)}" class="ws-nav-link {"is-active" if is_active else ""}" title="{esc_attr(label)}" aria-label="{esc_attr(label)}">'
+            f'{icon_svg}<span class="ws-nav-label">{esc_html(label)}</span>'
+            f'</a>'
+            f'{flyout_html}'
             f'{sub_html}'
             f'</div>'
         )
+
+    toggle_icon = (
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">'
+        '<rect x="3" y="3" width="18" height="18" rx="3" fill="#38bdf8" fill-opacity="0.22" stroke="#38bdf8" stroke-width="1.8"/>'
+        '<path d="M9 3v18" stroke="#fbbf24" stroke-width="1.8"/>'
+        '<path d="m14 9 3 3-3 3" stroke="#e2e8f0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+        '</svg>'
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -146,6 +303,18 @@ def render_admin_shell(
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    (function() {{
+      try {{
+        var saved = localStorage.getItem("ws_sidebar_collapsed");
+        if (saved !== "0") {{
+          document.documentElement.classList.add("ws-sidebar-collapsed");
+        }}
+      }} catch (e) {{
+        document.documentElement.classList.add("ws-sidebar-collapsed");
+      }}
+    }})();
+  </script>
   <style>
     :root {{
       --ws-bg: #f8fafc;
@@ -189,7 +358,7 @@ def render_admin_shell(
       padding: 0 20px;
       position: sticky;
       top: 0;
-      z-index: 50;
+      z-index: 60;
       border-bottom: 1px solid rgba(255,255,255,0.08);
     }}
     .ws-topbar a {{
@@ -207,29 +376,86 @@ def render_admin_shell(
       min-height: calc(100vh - 48px);
     }}
     .ws-sidebar {{
-      width: 228px;
+      width: 242px;
       flex-shrink: 0;
       background: var(--ws-sidebar);
       color: #cbd5e1;
-      padding: 16px 10px 32px;
+      padding: 0;
       display: flex;
       flex-direction: column;
-      gap: 2px;
+      position: sticky;
+      top: 48px;
+      height: calc(100vh - 48px);
+      max-height: calc(100vh - 48px);
+      box-sizing: border-box;
+      transition: width 180ms ease;
+      z-index: 50;
+      border-right: 1px solid rgba(255, 255, 255, 0.06);
     }}
+    .ws-sidebar-nav {{
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
+      padding: 12px 10px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255,255,255,0.2) transparent;
+    }}
+    .ws-sidebar-nav::-webkit-scrollbar {{
+      width: 5px;
+    }}
+    .ws-sidebar-nav::-webkit-scrollbar-thumb {{
+      background: rgba(255,255,255,0.2);
+      border-radius: 4px;
+    }}
+    .ws-nav-group {{ position: relative; }}
     .ws-nav-link {{
-      display: block;
-      padding: 9px 12px;
-      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 9px;
+      border-radius: 10px;
       color: #e2e8f0;
       text-decoration: none;
       font-weight: 500;
       font-size: 13.5px;
-      transition: background 140ms ease, color 140ms ease;
+      white-space: nowrap;
+      transition: background 140ms ease, color 140ms ease, transform 140ms ease;
+    }}
+    .ws-nav-icon-badge {{
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      background: rgba(255,255,255,0.07);
+      border: 1px solid rgba(255,255,255,0.11);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), 0 2px 6px rgba(0,0,0,0.2);
+      transition: transform 140ms ease, background 140ms ease, border-color 140ms ease;
+    }}
+    .ws-nav-icon {{
+      flex-shrink: 0;
+      filter: drop-shadow(0 1px 2px rgba(0,0,0,0.35));
     }}
     .ws-nav-link:hover {{ background: var(--ws-sidebar-hover); color: #fff; }}
-    .ws-nav-link.is-active {{ background: var(--ws-accent); color: #fff; font-weight: 600; }}
+    .ws-nav-link:hover .ws-nav-icon-badge {{
+      transform: scale(1.06);
+      background: rgba(255,255,255,0.13);
+      border-color: rgba(255,255,255,0.24);
+    }}
+    .ws-nav-link.is-active {{ background: var(--ws-accent); color: #fff; font-weight: 600; box-shadow: 0 3px 12px rgba(0,0,0,0.25); }}
+    .ws-nav-link.is-active .ws-nav-icon-badge {{
+      background: rgba(15,23,42,0.45);
+      border-color: rgba(255,255,255,0.28);
+    }}
     .ws-subnav {{
-      padding: 4px 0 6px 14px;
+      padding: 4px 0 6px 40px;
       display: flex;
       flex-direction: column;
       gap: 2px;
@@ -242,8 +468,164 @@ def render_admin_shell(
       text-decoration: none;
       font-size: 12.5px;
     }}
-    .ws-subnav-link:hover {{ color: #fff; }}
+    .ws-subnav-link:hover {{ color: #fff; background: rgba(255,255,255,0.06); }}
     .ws-subnav-link.is-current {{ color: var(--ws-subactive); font-weight: 600; }}
+    .ws-sidebar-footer {{
+      flex-shrink: 0;
+      margin-top: auto;
+      padding: 10px 10px 12px;
+      border-top: 1px solid rgba(255,255,255,0.1);
+      background: var(--ws-sidebar);
+      z-index: 60;
+      box-shadow: 0 -4px 12px rgba(0,0,0,0.24);
+    }}
+    .ws-sidebar-collapse-btn {{
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(255,255,255,0.12);
+      background: rgba(255,255,255,0.06);
+      color: #f8fafc;
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 140ms ease, transform 140ms ease, border-color 140ms ease;
+    }}
+    .ws-sidebar-collapse-btn:hover {{ background: var(--ws-sidebar-hover); transform: translateY(-1px); border-color: rgba(255,255,255,0.25); }}
+    /* Floating hover menu/tooltip (only used when sidebar is minimized to icons) */
+    .ws-flyout {{
+      display: none;
+      position: absolute;
+      left: calc(100% + 10px);
+      top: 0;
+      min-width: 196px;
+      background: var(--ws-sidebar);
+      border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 10px;
+      padding: 6px;
+      box-shadow: 0 14px 30px rgba(15, 23, 42, 0.38);
+      z-index: 120;
+    }}
+    .ws-flyout::before {{
+      content: "";
+      position: absolute;
+      left: -14px;
+      top: 0;
+      width: 14px;
+      height: 100%;
+    }}
+    .ws-flyout-title {{
+      display: block;
+      padding: 6px 10px;
+      font-weight: 700;
+      font-size: 13px;
+      color: #ffffff;
+      text-decoration: none;
+      border-radius: 6px;
+    }}
+    .ws-flyout-title:hover {{ background: var(--ws-sidebar-hover); }}
+    .ws-flyout-subs {{
+      margin-top: 4px;
+      padding-top: 4px;
+      border-top: 1px solid rgba(255,255,255,0.1);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }}
+    .ws-flyout-link {{
+      display: block;
+      padding: 5px 10px;
+      border-radius: 5px;
+      color: #cbd5e1;
+      text-decoration: none;
+      font-size: 12.5px;
+      white-space: nowrap;
+    }}
+    .ws-flyout-link:hover {{ background: var(--ws-sidebar-hover); color: #ffffff; }}
+    .ws-flyout-link.is-current {{ color: var(--ws-subactive); font-weight: 600; }}
+
+    /* Minimized Floating-Icons Sidebar Mode */
+    html.ws-sidebar-collapsed .ws-sidebar {{
+      width: 68px;
+    }}
+    html.ws-sidebar-collapsed .ws-sidebar-nav {{
+      padding: 12px 6px 16px;
+      align-items: center;
+      overflow-y: auto;
+      overflow-x: hidden;
+      min-height: 0;
+    }}
+    html.ws-sidebar-collapsed .ws-nav-group {{
+      width: 100%;
+      display: flex;
+      justify-content: center;
+    }}
+    html.ws-sidebar-collapsed .ws-nav-link {{
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      justify-content: center;
+      border-radius: 12px;
+      background: transparent;
+    }}
+    html.ws-sidebar-collapsed .ws-nav-icon-badge {{
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+    }}
+    html.ws-sidebar-collapsed .ws-nav-link:hover {{
+      transform: translateY(-2px);
+      background: var(--ws-sidebar-hover);
+      box-shadow: 0 6px 16px rgba(0,0,0,0.28);
+    }}
+    html.ws-sidebar-collapsed .ws-nav-link.is-active {{
+      background: var(--ws-accent);
+      box-shadow: 0 4px 14px rgba(0,0,0,0.32);
+    }}
+    html.ws-sidebar-collapsed .ws-nav-label,
+    html.ws-sidebar-collapsed .ws-subnav,
+    html.ws-sidebar-collapsed .ws-collapse-label {{
+      display: none;
+    }}
+    html.ws-sidebar-collapsed .ws-flyout {{
+      position: fixed;
+      left: 74px;
+      display: none;
+      z-index: 150;
+    }}
+    html.ws-sidebar-collapsed .ws-nav-group:hover > .ws-flyout {{
+      display: block;
+    }}
+    html.ws-sidebar-collapsed .ws-sidebar-footer {{
+      width: 100%;
+      padding: 10px 6px 12px;
+      display: flex;
+      justify-content: center;
+      background: var(--ws-sidebar);
+      box-sizing: border-box;
+      box-shadow: 0 -4px 12px rgba(0,0,0,0.24);
+    }}
+    html.ws-sidebar-collapsed .ws-sidebar-collapse-btn {{
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      justify-content: center;
+      border-radius: 12px;
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.16);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+    }}
+    html.ws-sidebar-collapsed .ws-sidebar-collapse-btn:hover {{
+      background: var(--ws-sidebar-hover);
+      transform: scale(1.06);
+      border-color: rgba(255,255,255,0.3);
+    }}
+
     .ws-main {{
       flex: 1;
       min-width: 0;
@@ -411,8 +793,16 @@ def render_admin_shell(
     .ws-muted {{ color: var(--ws-muted); font-size: 12.5px; }}
     @media (max-width: 820px) {{
       .ws-layout {{ flex-direction: column; }}
-      .ws-sidebar {{ width: 100%; flex-direction: row; overflow-x: auto; padding: 10px; }}
-      .ws-subnav {{ display: none; }}
+      .ws-sidebar, html.ws-sidebar-collapsed .ws-sidebar {{
+        width: 100%; height: auto; position: static; flex-direction: row; overflow-x: auto; padding: 0;
+      }}
+      .ws-sidebar-nav, html.ws-sidebar-collapsed .ws-sidebar-nav {{
+        flex-direction: row; overflow-x: auto; padding: 8px 10px; width: 100%;
+      }}
+      html.ws-sidebar-collapsed .ws-nav-group {{ width: auto; }}
+      html.ws-sidebar-collapsed .ws-nav-link {{ width: auto; padding: 8px 12px; height: auto; }}
+      html.ws-sidebar-collapsed .ws-nav-label {{ display: inline; }}
+      .ws-subnav, .ws-flyout, html.ws-sidebar-collapsed .ws-nav-group:hover > .ws-flyout, .ws-sidebar-footer {{ display: none; }}
       .ws-main {{ padding: 18px 16px; }}
     }}
   </style>
@@ -435,7 +825,15 @@ def render_admin_shell(
   </header>
   <div class="ws-layout">
     <aside class="ws-sidebar" aria-label="Workshop Admin Navigation">
-      {''.join(sidebar_items)}
+      <nav class="ws-sidebar-nav" aria-label="Main Menu">
+        {''.join(sidebar_items)}
+      </nav>
+      <div class="ws-sidebar-footer">
+        <button type="button" id="ws_sidebar_collapse_btn" class="ws-sidebar-collapse-btn" onclick="wsToggleSidebar()" title="Expand or Minimize Sidebar" aria-label="Toggle Full or Icon Sidebar">
+          {toggle_icon}
+          <span class="ws-collapse-label">Minimize Menu</span>
+        </button>
+      </div>
     </aside>
     <main class="ws-main">
       {notice_html}
@@ -443,6 +841,26 @@ def render_admin_shell(
     </main>
   </div>
   <script>
+    function wsToggleSidebar() {{
+      var root = document.documentElement;
+      var willCollapse = !root.classList.contains("ws-sidebar-collapsed");
+      if (willCollapse) {{
+        root.classList.add("ws-sidebar-collapsed");
+      }} else {{
+        root.classList.remove("ws-sidebar-collapsed");
+      }}
+      try {{ localStorage.setItem("ws_sidebar_collapsed", willCollapse ? "1" : "0"); }} catch (e) {{}}
+    }}
+    document.querySelectorAll('.ws-nav-group').forEach(function(grp) {{
+      grp.addEventListener('mouseenter', function() {{
+        if (!document.documentElement.classList.contains('ws-sidebar-collapsed')) return;
+        var flyout = grp.querySelector('.ws-flyout');
+        if (!flyout) return;
+        var rect = grp.getBoundingClientRect();
+        var maxTop = window.innerHeight - (flyout.offsetHeight || 160) - 16;
+        flyout.style.top = Math.max(52, Math.min(maxTop, rect.top)) + 'px';
+      }});
+    }});
     (function() {{
       var sid = {repr(current_user.get("_session_id", ""))};
       if (sid) {{
@@ -517,20 +935,17 @@ def render_login_page(
         <form method="post" action="/ws-login">
           <input type="hidden" name="redirect_to" value="{esc_attr(redirect_to)}" />
           <label for="user_login">Username or Email Address</label>
-          <input id="user_login" type="text" name="log" value="admin" required />
+          <input id="user_login" type="text" name="log" value="" placeholder="Username or Email" required autocomplete="username" />
           <label for="user_pass">Password</label>
-          <input id="user_pass" type="password" name="pwd" value="workshop2026" required />
+          <input id="user_pass" type="password" name="pwd" value="" placeholder="Password" required autocomplete="current-password" />
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:16px;">
+            <input id="rememberme" type="checkbox" name="rememberme" value="forever" style="margin:0;width:auto;" />
+            <label for="rememberme" style="margin:0;font-size:13px;font-weight:400;color:#475569;cursor:pointer;">Remember Me</label>
+          </div>
           <button type="submit" class="btn-primary">Log In</button>
         </form>
-        <form method="post" action="/ws-login">
-          <input type="hidden" name="redirect_to" value="{esc_attr(redirect_to)}" />
-          <input type="hidden" name="log" value="admin" />
-          <input type="hidden" name="pwd" value="workshop2026" />
-          <button type="submit" class="btn-demo">Quick Demo Sign-In (Admin)</button>
-        </form>
-        <p style="display:flex;justify-content:space-between;margin:14px 0 0;font-size:12.5px;">
-          <a href="/ws-login?action=register" style="color:#475569;text-decoration:none;">Register</a>
-          <a href="/ws-login?action=lostpassword" style="color:#475569;text-decoration:none;">Lost your password?</a>
+        <p style="margin:16px 0 0;font-size:12.5px;">
+          <a href="/ws-login?action=lostpassword" style="color:#b45309;text-decoration:none;">Lost your password?</a>
         </p>
         """
 

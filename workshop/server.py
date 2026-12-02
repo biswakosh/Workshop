@@ -4,7 +4,9 @@ Multi-threaded HTTP/1.1 server supporting multipart file uploads, cookies, forms
 """
 
 import json
+import os
 import re
+import sys
 from email.parser import BytesParser
 from email.policy import default as email_policy
 from http.cookies import SimpleCookie
@@ -38,11 +40,19 @@ def _parse_multipart(content_type: str, body: bytes) -> tuple[dict[str, Any], di
         filename_m = re.search(r'filename="([^"]*)"', disp)
         payload = part.get_payload(decode=True) or b""
         if filename_m and filename_m.group(1):
-            files[field_name] = {
-                "filename": filename_m.group(1),
+            entry = {
+                "filename": os.path.basename(filename_m.group(1).replace("\\", "/")),
                 "content_type": part.get_content_type(),
                 "data": payload,
+                "content": payload,
+                "size": len(payload),
             }
+            if field_name in files:
+                existing = files[field_name]
+                multi = existing.setdefault("_multiple", [dict(existing)])
+                multi.append(entry)
+            else:
+                files[field_name] = entry
         else:
             val = payload.decode("utf-8", errors="replace")
             if field_name in form:
@@ -55,12 +65,25 @@ def _parse_multipart(content_type: str, body: bytes) -> tuple[dict[str, Any], di
     return form, files
 
 
+class WorkshopHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 class WorkshopHTTPHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def address_string(self) -> str:
+        # Return numeric client IP directly to avoid slow reverse DNS lookups on Windows/LAN.
+        return str(self.client_address[0])
+
     def log_message(self, format: str, *args: Any) -> None:
-        # Clean concise access log
-        print(f"[Workshop] {self.address_string()} - {format % args}", flush=True)
+        if sys.stdout is None:
+            return
+        try:
+            print(f"[Workshop] {self.address_string()} - {format % args}", flush=True)
+        except Exception:
+            pass
 
     def _handle(self, method: str) -> None:
         parsed = urlparse(self.path)
@@ -99,8 +122,12 @@ class WorkshopHTTPHandler(BaseHTTPRequestHandler):
                 method, path, query, form, files, json_body, cookies, req_headers
             )
         except Exception as exc:
-            import traceback
-            traceback.print_exc()
+            if sys.stderr is not None:
+                import traceback
+                try:
+                    traceback.print_exc()
+                except Exception:
+                    pass
             status = 500
             ctype_out = "text/plain; charset=utf-8"
             body_out = f"Workshop Internal Server Error: {exc}"
@@ -108,14 +135,17 @@ class WorkshopHTTPHandler(BaseHTTPRequestHandler):
 
         body_bytes = body_out.encode("utf-8") if isinstance(body_out, str) else body_out
 
-        self.send_response(status)
-        self.send_header("Content-Type", ctype_out)
-        self.send_header("Content-Length", str(len(body_bytes)))
-        for hk, hv in headers_out.items():
-            self.send_header(hk, hv)
-        self.end_headers()
-        if method != "HEAD":
-            self.wfile.write(body_bytes)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype_out)
+            self.send_header("Content-Length", str(len(body_bytes)))
+            for hk, hv in headers_out.items():
+                self.send_header(hk, hv)
+            self.end_headers()
+            if method != "HEAD":
+                self.wfile.write(body_bytes)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
 
     def do_GET(self) -> None:
         self._handle("GET")
@@ -129,10 +159,18 @@ class WorkshopHTTPHandler(BaseHTTPRequestHandler):
 
 def run_server(host: str = "0.0.0.0", port: int = 3000) -> None:
     boot_workshop()
-    server = ThreadingHTTPServer((host, port), WorkshopHTTPHandler)
-    print(f"Workshop CMS running on http://{host}:{port} (Admin: /ws-admin/)", flush=True)
+    server = WorkshopHTTPServer((host, port), WorkshopHTTPHandler)
+    if sys.stdout is not None:
+        try:
+            print(f"Workshop CMS running on http://{host}:{port} (Admin: /ws-admin/)", flush=True)
+        except Exception:
+            pass
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nShutting down Workshop CMS...", flush=True)
+        if sys.stdout is not None:
+            try:
+                print("\nShutting down Workshop CMS...", flush=True)
+            except Exception:
+                pass
         server.server_close()

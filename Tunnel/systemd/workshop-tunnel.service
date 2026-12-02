@@ -1,0 +1,15 @@
+[Unit]
+Description=Workshop CMS Worldwide Publishing Tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Workshop/Tunnel
+ExecStart=/usr/bin/python3 %h/Workshop/Tunnel/tunnel_manager.py
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

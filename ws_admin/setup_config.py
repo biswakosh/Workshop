@@ -69,7 +69,14 @@ def render_engine_selector_fields(form_cfg: dict[str, Any], show_test_btn: bool 
         selected = form_cfg["engine"] == ek
         border = "#0f172a" if selected else "#e2e8f0"
         bg = "#f8fafc" if selected else "#ffffff"
-        status_txt = f"Driver Ready · {meta['driver']}" if drv_ok else f"Missing {meta['driver']}"
+        driver_label = meta["driver"]
+        if ek == "postgresql" and drv_ok:
+            try:
+                import psycopg2
+                driver_label = "psycopg2"
+            except Exception:
+                driver_label = "pg8000"
+        status_txt = f"Driver Ready · {driver_label}" if drv_ok else f"Missing {meta['driver']}"
         status_cls = "#15803d" if drv_ok else "#b91c1c"
         cards.append(
             f"""

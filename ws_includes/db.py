@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import sqlite3
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any, Optional
@@ -90,8 +91,8 @@ def get_connection() -> Any:
         _local.epoch = _CONN_EPOCH
         _local.db_path = str(db_path)
         return sq_conn
-    except sqlite3.OperationalError:
-        fallback = Path("/tmp/workshop.db")
+    except (sqlite3.OperationalError, OSError):
+        fallback = Path(tempfile.gettempdir()) / "workshop.db"
         if db_path.exists() and not fallback.exists():
             try:
                 shutil.copy2(db_path, fallback)

@@ -143,17 +143,31 @@ def view_font_library(user: dict[str, Any], notice: str, error: str) -> str:
 
 def view_theme_install(user: dict[str, Any], notice: str, error: str) -> str:
     themes = list_themes()
-    cards = "".join(
-        f"""
+    cards = ""
+    for t in themes:
+        del_btn = (
+            ""
+            if t["active"]
+            else (
+                f'<form method="post" action="/ws-admin/themes" style="display:inline;margin:0;" '
+                f'onsubmit="return confirm(\'Permanently delete theme {esc_attr(t["name"])}?\');">'
+                f'<input type="hidden" name="action" value="delete_theme" />'
+                f'<input type="hidden" name="theme" value="{esc_attr(t["slug"])}" />'
+                f'<button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">Delete</button>'
+                f'</form>'
+            )
+        )
+        cards += f"""
         <div class="ws-card">
           <h3 class="ws-card-title">{esc_html(t['name'])}</h3>
           <p class="ws-muted">{esc_html(t['engine'])} · Version {esc_html(t['version'])}</p>
           <p style="font-size:13px;color:#475569;">{esc_html((t['description'] or '')[:120])}</p>
-          <a href="/ws-admin/themes?activate={esc_attr(t['slug'])}" class="ws-btn ws-btn-sm {'ws-btn-dark' if t['active'] else 'ws-btn-primary'}">{'Active' if t['active'] else 'Activate'}</a>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <a href="/ws-admin/themes?activate={esc_attr(t['slug'])}" class="ws-btn ws-btn-sm {'ws-btn-dark' if t['active'] else 'ws-btn-primary'}">{'Active' if t['active'] else 'Activate'}</a>
+            {del_btn}
+          </div>
         </div>
         """
-        for t in themes
-    )
     body = f"""
     <div class="ws-page-header"><h1 class="ws-page-title">Add Themes</h1></div>
     <div class="ws-card" style="margin-bottom:20px;">

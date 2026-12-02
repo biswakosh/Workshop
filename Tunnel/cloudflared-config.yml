@@ -1,0 +1,16 @@
+# Workshop CMS — Cloudflare Named Tunnel Ingress Configuration
+# Routes primary site and any public_html virtual-host subdomains to local Workshop CMS.
+# Replace `yourdomain.com` with your own Cloudflare-managed domain when using config-file mode.
+
+tunnel: workshop-cms-tunnel
+credentials-file: ./tunnel-credentials.json
+
+ingress:
+  - hostname: yourdomain.com
+    service: http://127.0.0.1:3000
+    originRequest:
+      noTLSVerify: false
+      httpHostHeader: yourdomain.com
+  - hostname: "*.yourdomain.com"
+    service: http://127.0.0.1:3000
+  - service: http_status:404

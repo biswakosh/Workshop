@@ -65,9 +65,23 @@ def dispatch_request(
     form: dict[str, Any],
     files: dict[str, dict[str, Any]],
     json_body: dict[str, Any] | None,
-    cookies: dict[str, str],
+    cookies: dict[str, str] | None = None,
     req_headers: dict[str, str] | None = None,
 ) -> tuple[int, str, bytes | str, dict[str, str]]:
+    if cookies is None:
+        cookies = {}
+    if req_headers is None:
+        req_headers = {}
+
+    # Extract cookies from HTTP headers if cookies dict does not contain auth cookie
+    if ws_config.WS_AUTH_COOKIE not in cookies:
+        raw_cookie = req_headers.get("cookie") or cookies.get("cookie") or ""
+        if raw_cookie:
+            for item in raw_cookie.split(";"):
+                if "=" in item:
+                    ck, cv = item.strip().split("=", 1)
+                    cookies[ck.strip()] = cv.strip()
+
     is_https = _is_https_request(req_headers)
     session_id = (
         cookies.get(ws_config.WS_AUTH_COOKIE)
@@ -182,6 +196,40 @@ def dispatch_request(
             ctype = "text/html; charset=utf-8" if path.endswith(".html") else "text/plain; charset=utf-8"
             return 200, ctype, target.read_bytes(), {}
 
+    # 2b. Uninstalled State Detection & Automatic Redirection (WordPress-identical Behavior)
+    # When deployed to cPanel public_html or fresh server, if the database is not yet installed,
+    # immediately redirect all non-installer requests to the 5-Minute Installation Wizard.
+    from ws_includes.db import is_site_installed
+    if not is_site_installed():
+        norm_admin = "/ws-admin" + path[len("/wp-admin"):] if path.startswith("/wp-admin") else path
+        clean_admin = norm_admin.rstrip("/") or "/ws-admin"
+        allowed_installer_routes = (
+            "/ws-admin/install",
+            "/ws-admin/install.php",
+            "/wp-admin/install.php",
+            "/ws-admin/setup-config",
+            "/ws-admin/setup-config.php",
+            "/wp-admin/setup-config.php",
+            "/ws-admin/load-styles",
+            "/ws-admin/load-styles.php",
+            "/ws-admin/load-scripts",
+            "/ws-admin/load-scripts.php",
+        )
+        if clean_admin not in allowed_installer_routes:
+            return 302, "text/html", "", {"Location": "/ws-admin/install"}
+        if clean_admin in ("/ws-admin/install", "/ws-admin/install.php"):
+            from ws_admin.install import handle_install
+            return handle_install(method, query, form, files, current_user)
+        if clean_admin in ("/ws-admin/setup-config", "/ws-admin/setup-config.php"):
+            from ws_admin.setup_config import handle_setup_config
+            return handle_setup_config(method, query, form, files, current_user)
+        if clean_admin in ("/ws-admin/load-styles", "/ws-admin/load-styles.php"):
+            from ws_admin.load_styles import handle_load_styles
+            return handle_load_styles(query)
+        if clean_admin in ("/ws-admin/load-scripts", "/ws-admin/load-scripts.php"):
+            from ws_admin.load_scripts import handle_load_scripts
+            return handle_load_scripts(query)
+
     # 3. REST API (/ws-json/* and /wp-json/*)
     if path.startswith("/ws-json/app/v1") or path.startswith("/wp-json/app/v1"):
         from ws_compat.framework_bridge import handle_baas_api
@@ -273,6 +321,56 @@ def dispatch_request(
     # 8. RSS Feed
     if path in ("/feed", "/feed/"):
         return 200, "application/rss+xml; charset=utf-8", _render_rss_feed(), {}
+
+    # 8b. cPanel-style public_html Document Root, Subdomain & Custom Domain Routing
+    from ws_admin.views_public_html import (
+        get_public_html_settings,
+        match_domain_binding,
+        public_html_path_exists,
+        serve_public_html_request,
+    )
+
+    matched_vhost = match_domain_binding(req_headers)
+    if matched_vhost is not None:
+        return serve_public_html_request(
+            path,
+            method,
+            query,
+            form,
+            req_headers,
+            raw_request_path=path,
+            base_subdir=str(matched_vhost.get("project", "")),
+            current_user=current_user,
+        )
+
+    pub_cfg = get_public_html_settings()
+    pub_mode = pub_cfg.get("serving_mode", "hybrid")
+    pub_mount = pub_cfg.get("mount_prefix", "/public_html")
+    pub_project = pub_cfg.get("default_project", "")
+
+    # Always serve explicit /public_html or /public_html/*
+    if path == "/public_html" or path.startswith("/public_html/"):
+        sub_p = path[len("/public_html"):] or "/"
+        base_sub = pub_project if (pub_mode == "project_root" and pub_mount == "/public_html" and pub_project) else ""
+        return serve_public_html_request(sub_p, method, query, form, req_headers, raw_request_path=path, base_subdir=base_sub, current_user=current_user)
+
+    # Custom Mount Prefix (e.g. /site, /web)
+    if pub_mount not in ("/", "/public_html") and (path == pub_mount or path.startswith(pub_mount + "/")):
+        sub_p = path[len(pub_mount):] or "/"
+        base_sub = pub_project if (pub_mode == "project_root" and pub_project) else ""
+        return serve_public_html_request(sub_p, method, query, form, req_headers, raw_request_path=path, base_subdir=base_sub, current_user=current_user)
+
+    # Primary Domain Root or Project Bound to Root (/)
+    if pub_mode == "primary_root":
+        return serve_public_html_request(path, method, query, form, req_headers, raw_request_path=path, current_user=current_user)
+
+    if pub_mode == "project_root" and pub_mount == "/" and pub_project:
+        return serve_public_html_request(path, method, query, form, req_headers, raw_request_path=path, base_subdir=pub_project, current_user=current_user)
+
+    # Direct Clean Root Fallback in Hybrid mode (e.g. /sample-calculator-app/ -> public_html/sample-calculator-app/)
+    if pub_mode == "hybrid" and pub_cfg.get("direct_root_access", True) and path != "/":
+        if public_html_path_exists(path):
+            return serve_public_html_request(path, method, query, form, req_headers, raw_request_path=path, current_user=current_user)
 
     # 9. Frontend Content Routing (ws_index -> ws_blog_header)
     return render_index(path, query, current_user)
