@@ -218,6 +218,12 @@ def handle_admin_request(
                 tag_ids = [create_or_get_term(t.strip(), "post_tag") for t in raw_tags.split(",") if t.strip()]
                 set_post_terms(post_id, tag_ids, "post_tag")
 
+            try:
+                from ws_includes.fast_cache import clear_public_page_cache
+                clear_public_page_cache()
+            except Exception:
+                pass
+
         return 200, "text/html; charset=utf-8", _view_post_editor(post_id, post_type, current_user, notice, error), {}
 
     # 4. Categories & Tags
@@ -630,33 +636,77 @@ def handle_admin_request(
         from ws_admin.includes.class_ws_app_builder import build_os_artifact
         from ws_admin.views_app_studio import view_api_keys, view_app_builder, view_app_studio, view_baas_models
         from ws_compat.framework_bridge import (
+            add_studio_domain,
             add_webhook,
             create_app_api_key,
             create_collection,
             delete_collection,
             delete_collection_record,
             delete_mounted_app,
+            delete_studio_domain,
             delete_webhook,
             insert_collection_record,
             install_app_zip,
+            publish_app,
+            restore_demo_android_app,
             revoke_app_api_key,
+            run_app_build_task,
+            save_app_domains,
             save_app_env,
+            save_studio_routing,
             scaffold_enterprise_blueprint,
             scaffold_starter_app,
+            start_app_service,
+            stop_app_service,
             toggle_mounted_app,
+            toggle_studio_domain,
+            update_studio_domain_root,
         )
+        from ws_includes.domain_manager import check_domain_dns_status
 
         if sub == "/app-studio":
+            build_output = ""
+            dns_check_result = None
             if query.get("activate"):
                 _, notice = toggle_mounted_app(query["activate"], True)
             elif query.get("pause"):
                 _, notice = toggle_mounted_app(query["pause"], False)
+            elif query.get("publish"):
+                ok, msg = publish_app(query["publish"])
+                if ok:
+                    notice = msg
+                else:
+                    error = msg
+            elif query.get("start"):
+                ok, msg = start_app_service(query["start"])
+                if ok:
+                    notice = msg
+                else:
+                    error = msg
+            elif query.get("stop"):
+                ok, msg = stop_app_service(query["stop"])
+                if ok:
+                    notice = msg
+                else:
+                    error = msg
+            elif query.get("restore_demo"):
+                ok, msg = restore_demo_android_app()
+                if ok:
+                    notice = msg
+                else:
+                    error = msg
             elif query.get("delete"):
                 ok, msg = delete_mounted_app(query["delete"])
                 if ok:
                     notice = msg
                 else:
                     error = msg
+            elif query.get("verify_dns"):
+                dns_check_result = check_domain_dns_status(query["verify_dns"])
+                if dns_check_result["ok"]:
+                    notice = dns_check_result["message"]
+                else:
+                    error = dns_check_result["message"]
             elif method == "POST":
                 act = form.get("action", "")
                 if act == "deploy_blueprint":
@@ -666,17 +716,49 @@ def handle_admin_request(
                     else:
                         error = msg
                 elif act == "scaffold_app":
+                    has_db_fields = ("auto_db" in form) or ("db_engine" in form)
+                    req_engine = str(form.get("db_engine", "sqlite"))
+                    use_auto_db = (bool(form.get("auto_db")) and req_engine != "none") if has_db_fields else True
                     ok, msg = scaffold_starter_app(
                         str(form.get("app_slug", "")),
                         str(form.get("app_name", "")),
                         str(form.get("framework", "laravel")),
+                        domains_raw=str(form.get("domains_raw", "")),
+                        auto_start=bool(form.get("auto_start")),
+                        folder_path=str(form.get("folder_path", "")),
+                        doc_root=str(form.get("doc_root", "")),
+                        registrar=str(form.get("registrar", "custom")),
+                        auto_db=use_auto_db,
+                        db_engine=req_engine,
+                        db_filename=str(form.get("db_filename", "app.db")),
+                        initial_table=str(form.get("initial_table", "app_items")),
+                        ext_host=str(form.get("ext_host", "127.0.0.1")),
+                        ext_port=str(form.get("ext_port", "")),
+                        ext_db_name=str(form.get("ext_db_name", "")),
+                        ext_user=str(form.get("ext_user", "")),
+                        ext_password=str(form.get("ext_password", "")),
                     )
                     if ok:
+                        if form.get("set_homepage"):
+                            hp_slug = str(form.get("app_slug", "")).strip() or str(form.get("app_name", "")).strip()
+                            save_studio_routing(hp_slug, str(form.get("homepage_action", "serve")))
                         notice = msg
                     else:
                         error = msg
                 elif act == "upload_app_zip" and "app_zip" in files:
-                    ok, msg = install_app_zip(files["app_zip"]["data"], str(form.get("app_name", "")))
+                    has_zip_db = ("auto_db" in form) or ("db_engine" in form)
+                    ok, msg = install_app_zip(
+                        files["app_zip"]["data"],
+                        str(form.get("app_name", "")),
+                        domains_raw=str(form.get("domains_raw", "")),
+                        folder_path=str(form.get("folder_path", "")),
+                        doc_root=str(form.get("doc_root", "")),
+                        auto_db=bool(form.get("auto_db")) if has_zip_db else True,
+                        db_engine=str(form.get("db_engine", "sqlite")),
+                        db_filename=str(form.get("db_filename", "app.db")),
+                        initial_table=str(form.get("initial_table", "app_items")),
+                        auto_start=bool(form.get("auto_start")),
+                    )
                     if ok:
                         notice = msg
                     else:
@@ -687,7 +769,113 @@ def handle_admin_request(
                         notice = msg
                     else:
                         error = msg
-            return 200, "text/html; charset=utf-8", view_app_studio(current_user, notice, error, query), {}
+                elif act == "provision_studio_db":
+                    from ws_includes.project_db import create_project_database
+                    app_slug = str(form.get("slug", "")).strip()
+                    ok, msg, _ = create_project_database(
+                        f"studio:{app_slug}",
+                        db_engine=str(form.get("db_engine", "sqlite")),
+                        db_filename=str(form.get("db_filename", "app.db")),
+                        initial_table=str(form.get("initial_table", "app_items")),
+                        store_hidden=bool(form.get("store_hidden")),
+                        ext_host=str(form.get("ext_host", "127.0.0.1")),
+                        ext_port=str(form.get("ext_port", "")),
+                        ext_db_name=str(form.get("ext_db_name", "")),
+                        ext_user=str(form.get("ext_user", "")),
+                        ext_password=str(form.get("ext_password", "")),
+                        test_remote=bool(form.get("test_remote")),
+                    )
+                    if ok:
+                        notice = msg
+                    else:
+                        error = msg
+                elif act == "delete_studio_db":
+                    from ws_includes.project_db import delete_project_database
+                    ok, msg = delete_project_database(str(form.get("proj_db", "")))
+                    if ok:
+                        notice = msg
+                    else:
+                        error = msg
+                elif act == "save_domains":
+                    doc_r = str(form.get("doc_root", "")) if "doc_root" in form else None
+                    ok, msg = save_app_domains(
+                        str(form.get("slug", "")),
+                        str(form.get("domains_raw", "")),
+                        description=str(form.get("description", "")),
+                        version=str(form.get("version", "")),
+                        doc_root=doc_r,
+                    )
+                    if ok:
+                        notice = msg
+                    else:
+                        error = msg
+                elif act == "add_studio_domain":
+                    ok, msg = add_studio_domain(
+                        str(form.get("target_slug", "")),
+                        bind_type=str(form.get("bind_type", "domain")),
+                        subdomain_prefix=str(form.get("subdomain_prefix", "")),
+                        base_domain=str(form.get("base_domain", "")),
+                        custom_domain=str(form.get("custom_domain", "")),
+                        include_www=bool(form.get("include_www")),
+                        registrar=str(form.get("registrar", "cloudflare")),
+                        doc_root=str(form.get("doc_root", "")),
+                    )
+                    if ok:
+                        notice = msg
+                    else:
+                        error = msg
+                elif act == "update_studio_domain_root":
+                    ok, msg = update_studio_domain_root(
+                        str(form.get("bind_host", "")),
+                        str(form.get("target_slug", "")),
+                        doc_root=str(form.get("doc_root", "")),
+                    )
+                    if ok:
+                        notice = msg
+                    else:
+                        error = msg
+                elif act == "toggle_studio_domain":
+                    ok, msg = toggle_studio_domain(str(form.get("bind_host", "")))
+                    if ok:
+                        notice = msg
+                    else:
+                        error = msg
+                elif act == "delete_studio_domain":
+                    ok, msg = delete_studio_domain(str(form.get("bind_host", "")))
+                    if ok:
+                        notice = msg
+                    else:
+                        error = msg
+                elif act == "set_routing":
+                    ok, msg = save_studio_routing(
+                        str(form.get("homepage_app", "")),
+                        str(form.get("homepage_action", "none")),
+                        str(form.get("custom_redirect_url", "")),
+                        str(form.get("preview_base_domain", "workshop.local")),
+                    )
+                    if ok:
+                        notice = msg
+                    else:
+                        error = msg
+                elif act == "run_build":
+                    ok, msg, build_output = run_app_build_task(
+                        str(form.get("slug", "")),
+                        str(form.get("task_kind", "npm_all")),
+                    )
+                    if ok:
+                        notice = msg
+                    else:
+                        error = msg
+                elif act == "start_custom":
+                    ok, msg = start_app_service(
+                        str(form.get("slug", "")),
+                        start_cmd=str(form.get("start_cmd", "")),
+                    )
+                    if ok:
+                        notice = msg
+                    else:
+                        error = msg
+            return 200, "text/html; charset=utf-8", view_app_studio(current_user, notice, error, query, build_output=build_output), {}
 
         if sub == "/baas-models":
             if query.get("delete_col"):
@@ -872,8 +1060,10 @@ def handle_admin_request(
         return handle_privacy_policy_guide(current_user)
 
     if sub in ("/update-core", "/update"):
+        if not current_user_can(current_user, "manage_options"):
+            return 403, "text/html; charset=utf-8", render_admin_shell("Access Denied", "settings", "<div class='ws-card'><p>Administrator privileges required for Software Updates.</p></div>", current_user, "", "Forbidden", active_submenu="updates"), {}
         from ws_admin.update_core import handle_update_core
-        return handle_update_core(current_user)
+        return handle_update_core(method, query, form, files, current_user)
 
     if sub == "/upgrade":
         from ws_admin.install import handle_upgrade
@@ -930,92 +1120,8 @@ def handle_admin_request(
 # ==============================================================================
 
 def _view_dashboard(user: dict[str, Any], notice: str, error: str) -> str:
-    p = ws_config.WS_TABLE_PREFIX
-    post_cnt = wsdb.get_var(f"SELECT COUNT(*) FROM {p}posts WHERE post_type='post' AND post_status='publish'") or 0
-    page_cnt = wsdb.get_var(f"SELECT COUNT(*) FROM {p}posts WHERE post_type='page' AND post_status='publish'") or 0
-    comment_cnt = wsdb.get_var(f"SELECT COUNT(*) FROM {p}comments WHERE comment_approved='1'") or 0
-    draft_cnt = wsdb.get_var(f"SELECT COUNT(*) FROM {p}posts WHERE post_type='post' AND post_status='draft'") or 0
-    active_theme = get_option("stylesheet", ws_config.WS_DEFAULT_THEME)
-    plugins = list_plugins()
-    active_plugins_cnt = sum(1 for pl in plugins if pl["active"])
-
-    recent_posts = WS_Query(post_type="post", post_status="any", posts_per_page=5).posts
-    recent_rows = "".join(
-        f'<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #f1f5f9;">'
-        f'<div><a href="/ws-admin/post?post={po["ID"]}" style="font-weight:600;text-decoration:none;color:#0f172a;">{esc_html(po["post_title"])}</a>'
-        f'<div class="ws-muted">{esc_html(po["post_status"].title())} · {esc_html(format_date(po["post_date"]))}</div></div>'
-        f'<a href="{esc_url(po["permalink"])}" target="_blank" class="ws-btn ws-btn-sm">View</a></div>'
-        for po in recent_posts
-    )
-
-    body = f"""
-    <div class="ws-page-header">
-      <h1 class="ws-page-title">Dashboard</h1>
-      <div style="display:flex;gap:8px;">
-        <a href="/ws-admin/post-new" class="ws-btn ws-btn-primary">+ Write New Post</a>
-        <a href="/ws-admin/themes" class="ws-btn">Switch Theme</a>
-      </div>
-    </div>
-
-    <div class="ws-card" style="margin-bottom:20px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:20px;background:linear-gradient(135deg,#ffffff 0%,#f0fdf4 100%);border-left:4px solid #0284c7;">
-      <div style="display:flex;align-items:center;gap:20px;max-width:640px;">
-        <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop Shield Logo" style="width:76px;height:76px;object-fit:contain;flex-shrink:0;filter:drop-shadow(0 4px 12px rgba(2,132,199,0.35));" />
-        <div>
-          <h2 style="font-size:20px;margin-bottom:6px;">Welcome to Workshop CMS</h2>
-          <p style="margin:0 0 10px;color:#475569;">An open-source Python publishing engine with full WordPress Block Theme, Classic PHP Theme, WXR XML, and Plugin compatibility.</p>
-          <div style="margin-bottom:12px;font-size:13px;color:#0f172a;background:rgba(2,132,199,0.08);padding:6px 10px;border-radius:6px;display:inline-block;">
-            <strong>Admin Access URL:</strong> <a href="/ws-admin/" class="mono" style="color:#0284c7;text-decoration:none;font-weight:600;">/ws-admin/</a> (Login: <a href="/ws-login" class="mono" style="color:#0284c7;text-decoration:none;">/ws-login</a>)
-          </div>
-          <div style="display:flex;flex-wrap:wrap;gap:10px;">
-            <a href="/ws-admin/customize" class="ws-btn ws-btn-dark">Customize Your Site</a>
-            <a href="/ws-admin/themes" class="ws-btn">Manage Themes ({len(list_themes())})</a>
-            <a href="/ws-admin/plugins" class="ws-btn">Manage Plugins ({active_plugins_cnt} active)</a>
-          </div>
-        </div>
-      </div>
-      <div style="display:flex;align-items:center;gap:16px;">
-        <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop MS" style="width:100px;height:100px;object-fit:contain;filter:drop-shadow(0 0 16px rgba(56,189,248,0.45));" />
-      </div>
-    </div>
-
-    <div class="ws-grid-4" style="margin-bottom:20px;">
-      <div class="ws-card"><div class="ws-muted">Published Posts</div><div class="tabular-nums" style="font-size:28px;font-weight:700;margin-top:4px;">{post_cnt}</div></div>
-      <div class="ws-card"><div class="ws-muted">Published Pages</div><div class="tabular-nums" style="font-size:28px;font-weight:700;margin-top:4px;">{page_cnt}</div></div>
-      <div class="ws-card"><div class="ws-muted">Approved Comments</div><div class="tabular-nums" style="font-size:28px;font-weight:700;margin-top:4px;">{comment_cnt}</div></div>
-      <div class="ws-card"><div class="ws-muted">Drafts</div><div class="tabular-nums" style="font-size:28px;font-weight:700;margin-top:4px;">{draft_cnt}</div></div>
-    </div>
-
-    <div class="ws-grid-2">
-      <div class="ws-card">
-        <h3 class="ws-card-title">At a Glance &amp; Compatibility</h3>
-        <div style="display:grid;gap:10px;font-size:13.5px;">
-          <div><strong>Active Theme:</strong> <span class="mono">{esc_html(active_theme)}</span></div>
-          <div><strong>Workshop Version:</strong> <span class="mono">{ws_config.WS_VERSION}</span> (Python {platform.python_version()})</div>
-          <div><strong>Registered Hooks:</strong> <span class="mono">{len(registry.actions)}</span> actions · <span class="mono">{len(registry.filters)}</span> filters · <span class="mono">{len(registry.shortcodes)}</span> shortcodes</div>
-          <div><strong>REST API:</strong> <a href="/ws-json/ws/v2/" target="_blank" class="mono">/ws-json/ws/v2/</a></div>
-        </div>
-        <h4 style="margin:18px 0 8px;font-size:14px;">Recent Content</h4>
-        {recent_rows or '<p class="ws-muted">No posts yet.</p>'}
-      </div>
-
-      <div class="ws-card">
-        <h3 class="ws-card-title">Quick Draft</h3>
-        <form method="post" action="/ws-admin/">
-          <input type="hidden" name="action" value="quick_draft" />
-          <div class="ws-field">
-            <label class="ws-label" for="qd_title">Title</label>
-            <input id="qd_title" class="ws-input" type="text" name="post_title" placeholder="What's on your mind?" required />
-          </div>
-          <div class="ws-field">
-            <label class="ws-label" for="qd_content">Content</label>
-            <textarea id="qd_content" class="ws-textarea" name="content" rows="4" placeholder="Jot down your ideas..."></textarea>
-          </div>
-          <button type="submit" class="ws-btn ws-btn-primary">Save Draft</button>
-        </form>
-      </div>
-    </div>
-    """
-    return render_admin_shell("Dashboard", "dashboard", body, user, notice, error, active_submenu="dashboard")
+    from ws_admin.views_dashboard import view_dashboard
+    return view_dashboard(user, notice, error)
 
 
 def _view_posts_list(post_type: str, query: dict[str, str], user: dict[str, Any], notice: str, error: str) -> str:
@@ -2042,196 +2148,13 @@ def _view_settings(tab: str, user: dict[str, Any], notice: str, error: str) -> s
 
 
 def _view_about(user: dict[str, Any], notice: str, error: str) -> str:
-    founder_name = "Delowar Hossen"
-    founder_title = "Founder & Chief Architect"
-    founder_email = "delowarhossenpathan@gmail.com"
-
-    software_modules = [
-        (
-            "1. Workshop Core CMS & Editorial Engine",
-            "Full-featured content publishing system built in Python with WordPress-compatible posts, pages, categories, tags, media library, comment moderation, role-based user permissions, WXR XML migration tools, automatic XML sitemaps, and RSS/RDF syndication.",
-        ),
-        (
-            "2. Full Site Editing (FSE) & Theme/Plugin Compatibility Bridge",
-            "Supports modern block themes, theme.json design tokens, customizer controls, widgets, navigation menus, font library, live code editors, plus one-click installation, activation, and clean removal of WordPress-compatible PHP themes and plugins.",
-        ),
-        (
-            "3. Studio — App Runtime, BaaS & Native OS Builder",
-            "Unified application studio featuring a built-in Laravel/Blade MVC compatibility bridge, dynamic Backend-as-a-Service (BaaS) data models, REST API collection endpoints (/ws-json/app/v1), API keys & webhooks manager, and desktop/OS software packaging tools.",
-        ),
-        (
-            "4. Public html — cPanel Web Hosting & Polyglot Runtime",
-            "Integrated cPanel-style File Manager with ZIP upload/extraction, code editor, permission management (chmod), custom domain & subdomain virtual-host routing, and a Universal Polyglot Backend supporting Python (WSGI/Flask/CGI), Node.js & npm, TypeScript/Bun, PHP & Laravel, C/C++ (GCC/G++), Perl, Bash, Go, Ruby, Rust, and Java—complete with per-project .env management, SQLite provisioning, package builders, and a managed background process supervisor with reverse proxy.",
-        ),
-        (
-            "5. Enterprise Database Manager & Multi-Dialect Engine",
-            "Built-in database administration console for browsing tables, inspecting schemas, executing queries, managing exports/repairs, and operating seamlessly across SQLite, PostgreSQL, and MySQL database backends.",
-        ),
-        (
-            "6. Workshop Security Shield & Web Application Firewall (WAF)",
-            "Real-time security layer guarding against SQL injection, cross-site scripting (XSS), directory traversal, unauthorized direct downloads of sensitive .db/.env/runtime directories, alongside PBKDF2-SHA256 authentication, Application Passwords, and threat logs.",
-        ),
-        (
-            "7. Headless REST API, Cron & Automation Ecosystem",
-            "Complete REST API (/ws-json & /wp-json), XML-RPC interoperability, scheduled Cron job manager, privacy compliance tools (data export/erasure), and health diagnostics for headless websites and connected mobile/desktop clients.",
-        ),
-    ]
-
-    software_cards_html = "".join(
-        f"""
-        <div style="border:1px solid #e2e8f0;border-radius:8px;padding:15px 17px;background:#f8fafc;">
-          <h4 style="margin:0 0 6px;font-size:14.5px;color:#0f172a;">{esc_html(title)}</h4>
-          <p style="margin:0;color:#475569;font-size:13.2px;line-height:1.58;">{esc_html(desc)}</p>
-        </div>
-        """
-        for title, desc in software_modules
-    )
-
-    body = f"""
-    <div class="ws-page-header">
-      <div>
-        <h1 class="ws-page-title">About Workshop {ws_config.WS_VERSION}</h1>
-        <p class="ws-muted" style="margin:4px 0 0;">Complete Software Overview, Founder Credits, Platform Potential &amp; Use Cases</p>
-      </div>
-      <div class="ws-tabs" style="margin-bottom:0;">
-        <a href="/ws-admin/about" class="ws-tab is-active">Overview</a>
-        <a href="/ws-admin/public-html" class="ws-tab">Public html</a>
-        <a href="/ws-admin/app-studio" class="ws-tab">Studio</a>
-        <a href="/ws-admin/site-health" class="ws-tab">Site Health</a>
-      </div>
-    </div>
-
-    <div class="ws-card" style="margin-bottom:20px;">
-      <div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap;margin-bottom:16px;">
-        <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop CMS" style="width:76px;height:76px;object-fit:contain;filter:drop-shadow(0 0 12px rgba(56,189,248,0.5));" />
-        <div style="flex:1;min-width:260px;">
-          <h2 style="margin:0 0 4px;">Workshop CMS &amp; Polyglot Application Platform</h2>
-          <p class="ws-muted" style="margin:0 0 8px;">Python {platform.python_version()} · Modular MVC/MTV Engine · WordPress {ws_config.WS_COMPAT_WP_VERSION} Compatibility · Universal App Hosting</p>
-          <div style="display:inline-flex;flex-wrap:wrap;gap:10px;align-items:center;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 14px;">
-            <span style="font-size:13px;color:#92400e;"><strong>Founder:</strong> {esc_html(founder_name)}</span>
-            <span style="color:#d97706;">•</span>
-            <span style="font-size:12.5px;color:#78350f;">{esc_html(founder_title)}</span>
-            <span style="color:#d97706;">•</span>
-            <span class="mono" style="font-size:12px;color:#92400e;">{esc_html(founder_email)}</span>
-          </div>
-        </div>
-      </div>
-      <p style="margin:0;color:#334155;font-size:14px;line-height:1.68;">
-        <strong>Workshop</strong> is an all-in-one open-source Content Management System, Full-Stack Application Platform, and cPanel-grade Multi-Language Web Hosting Environment engineered in Python under the GNU General Public License (GPLv2+). Founded by <strong>{esc_html(founder_name)}</strong>, Workshop combines the familiar publishing power, block themes, and plugin ecosystem of WordPress with a modern Python runtime, headless BaaS data services, enterprise security shielding, and a multi-language hosting engine capable of compiling and running software projects inside a single unified dashboard.
-      </p>
-    </div>
-
-    <div class="ws-card" style="margin-bottom:20px;">
-      <h3 class="ws-card-title">Our Software Suite &amp; Built-In Platforms</h3>
-      <div class="ws-grid-2">
-        {software_cards_html}
-      </div>
-    </div>
-
-    <div class="ws-grid-2">
-      <div class="ws-card">
-        <h3 class="ws-card-title">Future Potential &amp; Strategic Capabilities</h3>
-        <ul style="margin:0;padding-left:18px;color:#334155;line-height:1.72;">
-          <li><strong>All-in-One Consolidation:</strong> Replaces separate CMS dashboards, shared hosting control panels, BaaS backends, and process managers with one cohesive Python-powered control plane.</li>
-          <li><strong>Polyglot Scalability:</strong> Capable of executing static sites, server-rendered Python/PHP/Laravel web apps, Node.js &amp; Bun microservices, and compiled C/C++ binaries side by side under domain/subdomain isolation.</li>
-          <li><strong>Cloud &amp; Enterprise Portability:</strong> Ready for WSGI/Gunicorn/Passenger deployment, containerized cloud hosting, multi-dialect relational databases (SQLite, PostgreSQL, MySQL), and automated backups.</li>
-          <li><strong>Rapid Product Velocity:</strong> Built-in schema modeling, instant REST endpoints, API keys, webhooks, and visual theme/code editors accelerate prototyping from idea to production in minutes.</li>
-          <li><strong>Ecosystem Interoperability:</strong> Seamlessly imports WordPress WXR archives, themes, and plugins while empowering developers with modern Python, JavaScript, and systems tooling.</li>
-        </ul>
-      </div>
-
-      <div class="ws-card">
-        <h3 class="ws-card-title">What Workshop Can Be Used For (Use Cases)</h3>
-        <ul style="margin:0;padding-left:18px;color:#334155;line-height:1.72;">
-          <li><strong>Blogs, News Portals &amp; Corporate Websites:</strong> Full editorial workflow, SEO sitemaps, block themes, custom menus, comments, and multi-author publishing roles.</li>
-          <li><strong>Multi-Project Web Hosting &amp; Client Portals:</strong> Host multiple independent websites or client apps inside <code>public_html</code>, each mapped to its own subdomain or custom domain.</li>
-          <li><strong>Full-Stack Software &amp; SaaS Applications:</strong> Run Python, Flask, Express/Node.js, React/Vite SPAs, TypeScript/Bun, or Laravel MVC web apps with isolated <code>.env</code> secrets and SQLite databases.</li>
-          <li><strong>Headless CMS &amp; Mobile App Backends:</strong> Power iOS, Android, or Jamstack frontends using authenticated REST endpoints, custom BaaS models, and webhook integrations.</li>
-          <li><strong>Developer Sandboxes &amp; Educational Coding Labs:</strong> Write, compile, and run C, C++, Python, Perl, Node.js, and TypeScript programs directly from the built-in browser code editor.</li>
-          <li><strong>E-Commerce, Portfolios &amp; Internal Business Tools:</strong> Build company intranets, dashboards, inventory tools, agency landing pages, and packaged desktop utilities from one platform.</li>
-        </ul>
-      </div>
-    </div>
-    """
-    return render_admin_shell("About Workshop", "dashboard", body, user, notice, error, active_submenu="about")
+    from ws_admin.views_about import view_about
+    return view_about(user, notice, error)
 
 
 def _view_docs(user: dict[str, Any], notice: str, error: str) -> str:
-    sections = [
-        (
-            "01. Getting Started & Dashboard Navigation",
-            "Welcome to Workshop CMS. The sidebar provides instant access to all core platform features. "
-            "Use the collapse button at the bottom of the sidebar to toggle between full menu labels and icon-only mode with floating hover flyouts. "
-            "The topbar includes quick links to visit your live site, create a new post, open the Site Editor, or manage your admin profile.",
-        ),
-        (
-            "02. Publishing Content (Posts, Pages & Gutenberg Editor)",
-            "Navigate to Posts or Pages in the sidebar to create, edit, or organize content. "
-            "Workshop supports the Gutenberg block editor, categories, tags, featured images, revisions, and WXR XML import/export. "
-            "All content is stored securely in your database and rendered instantly through active themes.",
-        ),
-        (
-            "03. Managing Appearance, Themes & Full Site Editing (FSE)",
-            "Under Appearance, you can switch active themes, install new WordPress block or classic themes from ZIP archives, "
-            "customize site identity, manage navigation menus and widgets, or use the visual Site Editor (FSE) to design page templates.",
-        ),
-        (
-            "04. Studio — App Runtime, BaaS Data Models & OS Builder",
-            "The Studio menu is your gateway to full-stack application development. "
-            "Use App Runtime to manage Laravel and Python applications, configure Backend-as-a-Service (BaaS) relational models and REST API endpoints (/ws-json/app/v1), "
-            "generate API keys and webhooks, and use the Desktop & OS Builder to export self-contained native setup binaries (Windows .exe, macOS .dmg, Linux .deb/.AppImage).",
-        ),
-        (
-            "05. Public html — cPanel Hosting & Polyglot Runtime",
-            "The Public html manager gives you full cPanel-grade control over your web root. "
-            "Upload ZIP packages, manage files, edit code, configure domain/subdomain bindings, and run multi-language backends "
-            "(Python, Node.js, TypeScript, PHP/Laravel, C/C++, Go, Rust, Ruby, Perl) with isolated .env files and background process supervision.",
-        ),
-        (
-            "06. Database Manager & Multi-Dialect Setup",
-            "Go to Tools → Database Manager or Settings → Database & Setup to connect Workshop to SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, or Oracle. "
-            "Test connections live, inspect WordPress 12-table schema parity, execute SQL queries, and manage database profiles.",
-        ),
-        (
-            "07. Enterprise Security Shield & WAF",
-            "Workshop includes a built-in Web Application Firewall (WAF) that protects against SQL injection, XSS, and directory traversal. "
-            "Manage users, roles, application passwords, session security, and security logs from the Settings → Security screen.",
-        ),
-    ]
-
-    cards_html = "".join(
-        f"""
-        <div class="ws-card" style="margin-bottom:16px;">
-          <h3 class="ws-card-title" style="color:#0284c7;margin-bottom:8px;">{esc_html(title)}</h3>
-          <p style="margin:0;color:#334155;font-size:13.8px;line-height:1.65;">{esc_html(desc)}</p>
-        </div>
-        """
-        for title, desc in sections
-    )
-
-    body = f"""
-    <div class="ws-page-header">
-      <div>
-        <h1 class="ws-page-title">Platform Documentation &amp; User Manual</h1>
-        <p class="ws-muted" style="margin:4px 0 0;">Comprehensive A-to-Z Guide on Using Workshop CMS, Studio, Hosting Runtimes &amp; Feature Locations</p>
-      </div>
-      <div class="ws-tabs" style="margin-bottom:0;">
-        <a href="/ws-admin/docs" class="ws-tab is-active">User Manual &amp; Docs</a>
-        <a href="/ws-admin/about" class="ws-tab">About Platform</a>
-        <a href="/ws-admin/site-health" class="ws-tab">Site Health</a>
-      </div>
-    </div>
-
-    <div class="ws-card" style="margin-bottom:20px;background:linear-gradient(135deg,#0f172a 0%,#1e293b 100%);color:#fff;border:none;">
-      <h2 style="margin:0 0 8px;font-size:20px;color:#f8fafc;">Mastering Workshop CMS Platform</h2>
-      <p style="margin:0;color:#cbd5e1;font-size:14px;line-height:1.6;">
-        This dynamic manual outlines every feature, module, and capability available in your dashboard. Use the sidebar navigation to jump directly to any tool or hosting environment.
-      </p>
-    </div>
-
-    {cards_html}
-    """
-    return render_admin_shell("Platform Docs", "dashboard", body, user, notice, error, active_submenu="docs")
+    from ws_admin.views_docs import view_docs
+    return view_docs(user, notice, error)
 
 
 def _view_widgets(user: dict[str, Any], notice: str, error: str) -> str:

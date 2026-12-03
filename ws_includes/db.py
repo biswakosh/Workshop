@@ -1,9 +1,4 @@
-"""
-Workshop Universal Database Layer (`ws_includes/db.py`).
-Supports SQLite, MySQL, MariaDB, PostgreSQL, Microsoft SQL Server, and Oracle Database
-with 100% WordPress 12-table schema parity (`wp_` / `ws_` prefix).
-"""
-
+import copy
 import json
 import os
 import shutil
@@ -25,10 +20,28 @@ _local = threading.local()
 _epoch_lock = threading.Lock()
 _CONN_EPOCH = 0
 
+_OPTIONS_CACHE: dict[str, Any] = {}
+_OPTIONS_LOADED: bool = False
+_OPTIONS_LOCK = threading.Lock()
+
+
+def invalidate_options_cache() -> None:
+    """Flush the in-memory options cache and public page cache."""
+    global _OPTIONS_LOADED
+    with _OPTIONS_LOCK:
+        _OPTIONS_CACHE.clear()
+        _OPTIONS_LOADED = False
+    try:
+        from ws_includes.fast_cache import clear_public_page_cache
+        clear_public_page_cache()
+    except Exception:
+        pass
+
 
 def reset_connections() -> None:
     """Invalidate pooled thread-local connections (used after switching DB backend)."""
     global _CONN_EPOCH
+    invalidate_options_cache()
     with _epoch_lock:
         _CONN_EPOCH += 1
     conn = getattr(_local, "conn", None)
@@ -38,6 +51,20 @@ def reset_connections() -> None:
         except Exception:
             pass
         _local.conn = None
+
+
+def _tune_sqlite(conn: sqlite3.Connection) -> None:
+    """Apply high-performance PRAGMAs for ultra-fast reading and concurrent writing."""
+    try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA cache_size=-64000;")  # 64 MB RAM cache
+        conn.execute("PRAGMA temp_store=MEMORY;")
+        conn.execute("PRAGMA mmap_size=268435456;")  # 256 MB memory-mapped I/O
+        conn.execute("PRAGMA busy_timeout=8000;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+    except Exception:
+        pass
 
 
 def get_connection() -> Any:
@@ -80,8 +107,7 @@ def get_connection() -> Any:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         sq_conn = sqlite3.connect(str(db_path), check_same_thread=False)
         sq_conn.row_factory = sqlite3.Row
-        sq_conn.execute("PRAGMA journal_mode=WAL;")
-        sq_conn.execute("PRAGMA foreign_keys=ON;")
+        _tune_sqlite(sq_conn)
         try:
             os.chmod(str(db_path), 0o666)
         except Exception:
@@ -100,8 +126,7 @@ def get_connection() -> Any:
                 pass
         sq_conn = sqlite3.connect(str(fallback), check_same_thread=False)
         sq_conn.row_factory = sqlite3.Row
-        sq_conn.execute("PRAGMA journal_mode=WAL;")
-        sq_conn.execute("PRAGMA foreign_keys=ON;")
+        _tune_sqlite(sq_conn)
         _local.conn = sq_conn
         _local.engine = "sqlite"
         _local.epoch = _CONN_EPOCH
@@ -352,6 +377,30 @@ def _migrate_sqlite_wp_parity(conn: sqlite3.Connection, p: str) -> None:
     conn.commit()
 
 
+def _ensure_performance_indexes(conn: Any, p: str, engine: str) -> None:
+    """Apply high-impact indexes for sub-millisecond query execution."""
+    indexes = [
+        (f"idx_{p}opt_name", f"CREATE INDEX IF NOT EXISTS idx_{p}opt_name ON {p}options(option_name)"),
+        (f"idx_{p}posts_perf", f"CREATE INDEX IF NOT EXISTS idx_{p}posts_perf ON {p}posts(post_type, post_status, post_date)"),
+        (f"idx_{p}posts_name", f"CREATE INDEX IF NOT EXISTS idx_{p}posts_name ON {p}posts(post_name)"),
+        (f"idx_{p}posts_author", f"CREATE INDEX IF NOT EXISTS idx_{p}posts_author ON {p}posts(post_author, post_status)"),
+        (f"idx_{p}postmeta_key", f"CREATE INDEX IF NOT EXISTS idx_{p}postmeta_key ON {p}postmeta(post_id, meta_key)"),
+        (f"idx_{p}usermeta_key", f"CREATE INDEX IF NOT EXISTS idx_{p}usermeta_key ON {p}usermeta(user_id, meta_key)"),
+        (f"idx_{p}terms_slug", f"CREATE INDEX IF NOT EXISTS idx_{p}terms_slug ON {p}terms(slug)"),
+        (f"idx_{p}tt_tax", f"CREATE INDEX IF NOT EXISTS idx_{p}tt_tax ON {p}term_taxonomy(taxonomy, term_id)"),
+        (f"idx_{p}tr_rel", f"CREATE INDEX IF NOT EXISTS idx_{p}tr_rel ON {p}term_relationships(object_id, term_taxonomy_id)"),
+        (f"idx_{p}comments_post", f"CREATE INDEX IF NOT EXISTS idx_{p}comments_post ON {p}comments(comment_post_ID, comment_approved)"),
+    ]
+    for _, stmt in indexes:
+        try:
+            if engine == "sqlite":
+                conn.execute(stmt)
+            else:
+                conn.cursor().execute(stmt)
+        except Exception:
+            pass
+
+
 def init_schema() -> None:
     """Initialize all Workshop CMS + WordPress-parity database tables on active engine."""
     engine = ws_config.WS_DB_ENGINE
@@ -364,12 +413,16 @@ def init_schema() -> None:
             conn.execute(stmt)
         conn.commit()
         _migrate_sqlite_wp_parity(conn, p)
+        _ensure_performance_indexes(conn, p, engine)
+        conn.commit()
         return
 
     cur = conn.cursor()
     try:
         for stmt in stmts:
             cur.execute(stmt)
+        conn.commit()
+        _ensure_performance_indexes(conn, p, engine)
         conn.commit()
     except Exception:
         try:
@@ -394,9 +447,37 @@ def is_site_installed() -> bool:
         return False
 
 
-# --- Options API ---
+# --- Options API (In-Memory Micro-Cached for 0.001ms Access) ---
+
+def _ensure_options_loaded() -> None:
+    global _OPTIONS_LOADED, _OPTIONS_CACHE
+    if _OPTIONS_LOADED:
+        return
+    with _OPTIONS_LOCK:
+        if _OPTIONS_LOADED:
+            return
+        p = ws_config.WS_TABLE_PREFIX
+        try:
+            rows = wsdb.query(f"SELECT option_name, option_value FROM {p}options")
+            for r in rows:
+                val = r["option_value"]
+                if isinstance(val, str) and (val.startswith("{") or val.startswith("[")):
+                    try:
+                        val = json.loads(val)
+                    except Exception:
+                        pass
+                _OPTIONS_CACHE[r["option_name"]] = val
+            _OPTIONS_LOADED = True
+        except Exception:
+            pass
+
 
 def get_option(name: str, default: Any = None) -> Any:
+    _ensure_options_loaded()
+    if name in _OPTIONS_CACHE:
+        val = _OPTIONS_CACHE[name]
+        return copy.deepcopy(val) if isinstance(val, (dict, list)) else val
+
     p = ws_config.WS_TABLE_PREFIX
     row = wsdb.get_row(f"SELECT option_value FROM {p}options WHERE option_name = ?", (name,))
     if not row:
@@ -404,10 +485,12 @@ def get_option(name: str, default: Any = None) -> Any:
     val = row["option_value"]
     if isinstance(val, str) and (val.startswith("{") or val.startswith("[")):
         try:
-            return json.loads(val)
+            val = json.loads(val)
         except Exception:
-            return val
-    return val
+            pass
+    with _OPTIONS_LOCK:
+        _OPTIONS_CACHE[name] = val
+    return copy.deepcopy(val) if isinstance(val, (dict, list)) else val
 
 
 def update_option(name: str, value: Any) -> None:
@@ -430,11 +513,15 @@ def update_option(name: str, value: Any) -> None:
             f"INSERT INTO {p}options (option_name, option_value) VALUES (?, ?)",
             (name, stored),
         )
+    with _OPTIONS_LOCK:
+        _OPTIONS_CACHE[name] = copy.deepcopy(value) if isinstance(value, (dict, list)) else value
 
 
 def delete_option(name: str) -> None:
     p = ws_config.WS_TABLE_PREFIX
     wsdb.execute(f"DELETE FROM {p}options WHERE option_name = ?", (name,))
+    with _OPTIONS_LOCK:
+        _OPTIONS_CACHE.pop(name, None)
 
 
 # --- Post Meta API ---

@@ -8,6 +8,7 @@ from typing import Any
 from ws_includes.db import get_option, get_user_meta
 from ws_includes.formatting import esc_attr, esc_html, esc_url
 from ws_includes.hooks import do_action, registry
+from ws_includes.update import get_cached_update_status
 
 ADMIN_COLOR_SCHEMES: dict[str, dict[str, str]] = {
     "workshop": {"label": "Workshop Default", "sidebar": "#0f172a", "hover": "#1e293b", "accent": "#b45309", "accent_hover": "#92400e", "subactive": "#fbbf24"},
@@ -148,6 +149,83 @@ def _nav_icon_svg(key: str) -> str:
     )
 
 
+def _subnav_icon_svg(skey: str) -> str:
+    """Return a crisp 14x14 colored SVG icon for every sidebar sub-category item."""
+    icons: dict[str, tuple[str, str]] = {
+        # Dashboard sub-items
+        "dashboard": ("#38bdf8", '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>'),
+        "about": ("#fbbf24", '<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.9"/><path d="M12 16v-4M12 8h.01" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>'),
+        "docs": ("#34d399", '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 7h8M8 11h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+        "site-health": ("#fb7185", '<path d="M3 12h4l3-7 4 14 3-7h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'),
+        # Studio sub-items
+        "app-studio": ("#22d3ee", '<polygon points="6 4 20 12 6 20 6 4" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>'),
+        "baas-models": ("#c084fc", '<rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M3 10h18M9 10v10" stroke="currentColor" stroke-width="1.8"/>'),
+        "project-dbs": ("#34d399", '<ellipse cx="12" cy="5.5" rx="7.5" ry="2.8" stroke="currentColor" stroke-width="1.8"/><path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8" stroke="currentColor" stroke-width="1.8"/>'),
+        "app-builder": ("#fbbf24", '<rect x="5" y="2.5" width="14" height="19" rx="2.5" stroke="currentColor" stroke-width="1.8"/><path d="M10 18h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'),
+        "api-keys": ("#fb923c", '<circle cx="8" cy="15" r="4" stroke="currentColor" stroke-width="1.8"/><path d="m11 12 8.5-8.5M16 7l2.5 2.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+        # Public html sub-items
+        "files": ("#38bdf8", '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>'),
+        "runtime": ("#a78bfa", '<polyline points="8 8 4 12 8 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="16 8 20 12 16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="m14 5-4 14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+        "pub-dbs": ("#34d399", '<ellipse cx="12" cy="5.5" rx="7.5" ry="2.8" stroke="currentColor" stroke-width="1.8"/><path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8" stroke="currentColor" stroke-width="1.8"/>'),
+        "settings": ("#60a5fa", '<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18" stroke="currentColor" stroke-width="1.5"/>'),
+        # Posts & Pages
+        "all-posts": ("#fbbf24", '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'),
+        "new-post": ("#34d399", '<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v8M8 12h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'),
+        "categories": ("#38bdf8", '<path d="M4 5h6v6H4zM14 5h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>'),
+        "tags": ("#f472b6", '<path d="M20 12.5 12.5 20a2 2 0 0 1-2.8 0L3 13.3V3h10.3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="7.5" cy="7.5" r="1.2" fill="currentColor"/>'),
+        "library": ("#2dd4bf", '<rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.8"/><circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/><path d="m21 16-5-5-7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+        "all-pages": ("#c084fc", '<path d="M7 3h7l5 5v13H7z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M14 3v5h5" stroke="currentColor" stroke-width="1.7"/>'),
+        "new-page": ("#34d399", '<path d="M7 3h7l5 5v13H7z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 11v6M9 14h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+        # Appearance
+        "themes": ("#fb7185", '<rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M3 9h18M9 9v11" stroke="currentColor" stroke-width="1.8"/>'),
+        "theme-install": ("#34d399", '<path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'),
+        "site-editor": ("#38bdf8", '<rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M8 8h8M8 12h5M8 16h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+        "font-library": ("#fbbf24", '<path d="M6 19 12 4l6 15M8.5 14h7" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>'),
+        "customize": ("#a78bfa", '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+        "custom-header": ("#f472b6", '<rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M3 10h18" stroke="currentColor" stroke-width="2"/>'),
+        "widgets": ("#2dd4bf", '<rect x="3" y="3" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="3" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.8"/><rect x="3" y="13" width="18" height="8" rx="1.5" stroke="currentColor" stroke-width="1.8"/>'),
+        "menus": ("#60a5fa", '<path d="M4 6h16M4 12h12M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'),
+        "theme-editor": ("#fb923c", '<path d="m14 6 4 4-9 9H5v-4z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>'),
+        # Plugins
+        "installed-plugins": ("#2dd4bf", '<path d="M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'),
+        "plugin-install": ("#34d399", '<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v8M8 12h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'),
+        "plugin-editor": ("#fbbf24", '<polyline points="9 8 5 12 9 16" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><polyline points="15 8 19 12 15 16" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>'),
+        # Users
+        "all-users": ("#fbbf24", '<circle cx="9" cy="8" r="3.2" stroke="currentColor" stroke-width="1.8"/><path d="M3 20v-1.5A4.5 4.5 0 0 1 7.5 14h3a4.5 4.5 0 0 1 4.5 4.5V20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="17" cy="9" r="2.2" stroke="currentColor" stroke-width="1.6"/>'),
+        "user-new": ("#34d399", '<circle cx="9" cy="8" r="3.2" stroke="currentColor" stroke-width="1.8"/><path d="M3 20v-1.5A4.5 4.5 0 0 1 7.5 14h3M18 10v6M15 13h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+        "profile": ("#38bdf8", '<circle cx="12" cy="8.5" r="3.5" stroke="currentColor" stroke-width="1.8"/><path d="M5 20a7 7 0 0 1 14 0" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+        # Tools
+        "tools-home": ("#fb923c", '<path d="M14.7 6.3a4.8 4.8 0 0 0-6.4 6.4L3 18l3 3 5.3-5.3a4.8 4.8 0 0 0 6.4-6.4l-2.8 2.8-2.4-2.4z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>'),
+        "database": ("#34d399", '<ellipse cx="12" cy="5.5" rx="7.5" ry="2.8" stroke="currentColor" stroke-width="1.8"/><path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13" stroke="currentColor" stroke-width="1.8"/>'),
+        "import": ("#38bdf8", '<path d="M12 4v10m0 0-4-4m4 4 4-4M4 19h16" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>'),
+        "export": ("#c084fc", '<path d="M12 14V4m0 0-4 4m4-4 4 4M4 19h16" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>'),
+        "cron": ("#fbbf24", '<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3.5 2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>'),
+        "links": ("#2dd4bf", '<path d="M10 13a5 5 0 0 0 7.1 0l2.1-2.1a5 5 0 0 0-7.1-7.1l-1.2 1.2M14 11a5 5 0 0 0-7.1 0L4.8 13.1a5 5 0 0 0 7.1 7.1l1.2-1.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+        "export-personal-data": ("#60a5fa", '<path d="M14 3H6v18h12V9z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 16v-5m0 0-2 2m2-2 2 2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+        "erase-personal-data": ("#fb7185", '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'),
+        # Settings
+        "general": ("#60a5fa", '<circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.9"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+        "updates": ("#38bdf8", '<path d="M21 12a9 9 0 0 0-15.5-6.3L3 8M3 3v5h5M3 12a9 9 0 0 0 15.5 6.3L21 16M16 16h5v5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>'),
+        "setup-config": ("#34d399", '<ellipse cx="12" cy="5.5" rx="7.5" ry="2.8" stroke="currentColor" stroke-width="1.8"/><path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13" stroke="currentColor" stroke-width="1.8"/>'),
+        "writing": ("#fbbf24", '<path d="M4 20h16M15.5 4.5l4 4L9 19H5v-4z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>'),
+        "reading": ("#38bdf8", '<path d="M2 6a4 4 0 0 1 4-4h5v17H6a4 4 0 0 0-4 4zM22 6a4 4 0 0 0-4-4h-5v17h5a4 4 0 0 1 4 4z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>'),
+        "discussion": ("#f472b6", '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>'),
+        "media": ("#2dd4bf", '<rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.8"/><circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/>'),
+        "permalinks": ("#c084fc", '<path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7 7l1-1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+        "privacy": ("#fb7185", '<path d="M12 3 4 6.5v5.2c0 5.1 3.4 9.1 8 10.3 4.6-1.2 8-5.2 8-10.3V6.5z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>'),
+        "security": ("#34d399", '<rect x="5" y="11" width="14" height="10" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M8 11V7a4 4 0 0 1 8 0v4" stroke="currentColor" stroke-width="1.8"/>'),
+        "connectors": ("#fb923c", '<path d="M7 7h10v4H7zM9 11v6M15 11v6M5 17h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+    }
+    color, path_html = icons.get(
+        skey,
+        ("#94a3b8", '<circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2"/>'),
+    )
+    return (
+        f'<svg class="ws-subnav-icon" width="14" height="14" viewBox="0 0 24 24" '
+        f'fill="none" style="color:{color};" aria-hidden="true">{path_html}</svg>'
+    )
+
+
 def render_admin_shell(
     page_title: str,
     active_menu: str,
@@ -161,21 +239,48 @@ def render_admin_shell(
     scheme_key = str(get_user_meta(current_user["ID"], "admin_color", "workshop") or "workshop")
     scheme = ADMIN_COLOR_SCHEMES.get(scheme_key, ADMIN_COLOR_SCHEMES["workshop"])
 
+    try:
+        update_status = get_cached_update_status(trigger_background=True)
+    except Exception:
+        update_status = {"has_update": False, "latest_version": ""}
+    has_core_update = bool(update_status.get("has_update"))
+    latest_core_ver = str(update_status.get("latest_version") or "")
+
     plugin_notices = [str(x) for x in do_action("admin_notices") if x]
     notice_html = ""
     if notice:
         notice_html += f'<div class="ws-notice ws-notice-success" role="status">{esc_html(notice)}</div>'
     if error:
         notice_html += f'<div class="ws-notice ws-notice-error" role="alert">{esc_html(error)}</div>'
-    if plugin_notices and active_menu == "dashboard":
+    if has_core_update and active_submenu != "updates":
+        notice_html += (
+            f'<div class="ws-notice ws-notice-info" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">'
+            f'<span>New Workshop CMS update <strong>v{esc_html(latest_core_ver)}</strong> is available on GitHub.</span>'
+            f'<a href="/ws-admin/update-core" style="font-weight:700;color:#92400e;text-decoration:underline;">Review &amp; Install Update &rarr;</a>'
+            f'</div>'
+        )
+    elif plugin_notices and active_menu == "dashboard":
         notice_html += f'<div class="ws-notice ws-notice-info">{esc_html(plugin_notices[0])}</div>'
 
     nav_groups = [
         ("dashboard", "Dashboard", "/ws-admin/", [
             ("dashboard", "Home", "/ws-admin/"),
             ("about", "About Workshop", "/ws-admin/about"),
-            ("docs", "Platform Docs & Manual", "/ws-admin/docs"),
+            ("docs", "Docs", "/ws-admin/docs"),
             ("site-health", "Site Health", "/ws-admin/site-health"),
+        ]),
+        ("app-studio", "Studio", "/ws-admin/app-studio", [
+            ("app-studio", "App Runtime (Laravel / Py)", "/ws-admin/app-studio"),
+            ("baas-models", "Backend Data Models", "/ws-admin/baas-models"),
+            ("project-dbs", "Project Databases", "/ws-admin/database?tab=projects&ctx=studio"),
+            ("app-builder", "Desktop & OS Builder", "/ws-admin/app-builder"),
+            ("api-keys", "API Keys & Webhooks", "/ws-admin/api-keys"),
+        ]),
+        ("public-html", "Public html", "/ws-admin/public-html", [
+            ("files", "File Manager", "/ws-admin/public-html"),
+            ("runtime", "Backend & Runtimes", "/ws-admin/public-html?tab=runtime"),
+            ("pub-dbs", "Project Databases", "/ws-admin/database?tab=projects&ctx=public-html"),
+            ("settings", "cPanel & Domain Settings", "/ws-admin/public-html?tab=settings"),
         ]),
         ("posts", "Posts", "/ws-admin/edit", [
             ("all-posts", "All Posts", "/ws-admin/edit"),
@@ -207,17 +312,6 @@ def render_admin_shell(
             ("plugin-install", "Add New Plugin", "/ws-admin/plugin-install"),
             ("plugin-editor", "Plugin File Editor", "/ws-admin/plugin-editor"),
         ]),
-        ("app-studio", "Studio", "/ws-admin/app-studio", [
-            ("app-studio", "App Runtime (Laravel / Py)", "/ws-admin/app-studio"),
-            ("baas-models", "Backend Data Models", "/ws-admin/baas-models"),
-            ("app-builder", "Desktop & OS Builder", "/ws-admin/app-builder"),
-            ("api-keys", "API Keys & Webhooks", "/ws-admin/api-keys"),
-        ]),
-        ("public-html", "Public html", "/ws-admin/public-html", [
-            ("files", "File Manager", "/ws-admin/public-html"),
-            ("settings", "cPanel & Domain Settings", "/ws-admin/public-html?tab=settings"),
-            ("runtime", "Backend & Runtimes", "/ws-admin/public-html?tab=runtime"),
-        ]),
         ("users", "Users", "/ws-admin/users", [
             ("all-users", "All Users", "/ws-admin/users"),
             ("user-new", "Add New User", "/ws-admin/user-new"),
@@ -236,6 +330,7 @@ def render_admin_shell(
         ]),
         ("settings", "Settings", "/ws-admin/options-general", [
             ("general", "General", "/ws-admin/options-general"),
+            ("updates", "Updates", "/ws-admin/update-core"),
             ("setup-config", "Database & Setup", "/ws-admin/setup-config"),
             ("writing", "Writing", "/ws-admin/options-writing"),
             ("reading", "Reading", "/ws-admin/options-reading"),
@@ -251,34 +346,37 @@ def render_admin_shell(
     for pm in registry.admin_menus:
         nav_groups.append((pm["menu_slug"], pm["menu_title"], f"/ws-admin/plugin-page?slug={esc_attr(pm['menu_slug'])}", []))
 
+    update_dot = '<span class="ws-update-count" title="New update available">1</span>' if has_core_update else ""
+
     sidebar_items = []
     for key, label, href, subs in nav_groups:
         is_active = active_menu == key
         icon_svg = _nav_icon_svg(key)
         sub_html = ""
         flyout_subs_html = ""
+        top_badge = update_dot if (key == "settings" and has_core_update) else ""
         if subs:
             flyout_links = "".join(
-                f'<a href="{esc_url(shref)}" class="ws-flyout-link {"is-current" if (is_active and active_submenu == skey) else ""}">{esc_html(slabel)}</a>'
+                f'<a href="{esc_url(shref)}" class="ws-flyout-link {"is-current" if (is_active and active_submenu == skey) else ""}">{_subnav_icon_svg(skey)}<span>{esc_html(slabel)}</span>{update_dot if skey == "updates" else ""}</a>'
                 for skey, slabel, shref in subs
             )
             flyout_subs_html = f'<div class="ws-flyout-subs">{flyout_links}</div>'
             if is_active:
                 sub_links = "".join(
-                    f'<a href="{esc_url(shref)}" class="ws-subnav-link {"is-current" if active_submenu == skey else ""}">{esc_html(slabel)}</a>'
+                    f'<a href="{esc_url(shref)}" class="ws-subnav-link {"is-current" if active_submenu == skey else ""}">{_subnav_icon_svg(skey)}<span>{esc_html(slabel)}</span>{update_dot if skey == "updates" else ""}</a>'
                     for skey, slabel, shref in subs
                 )
                 sub_html = f'<div class="ws-subnav">{sub_links}</div>'
         flyout_html = (
             f'<div class="ws-flyout" role="menu">'
-            f'<a href="{esc_url(href)}" class="ws-flyout-title">{esc_html(label)}</a>'
+            f'<a href="{esc_url(href)}" class="ws-flyout-title">{esc_html(label)}{top_badge}</a>'
             f'{flyout_subs_html}'
             f'</div>'
         )
         sidebar_items.append(
             f'<div class="ws-nav-group">'
             f'<a href="{esc_url(href)}" class="ws-nav-link {"is-active" if is_active else ""}" title="{esc_attr(label)}" aria-label="{esc_attr(label)}">'
-            f'{icon_svg}<span class="ws-nav-label">{esc_html(label)}</span>'
+            f'{icon_svg}<span class="ws-nav-label">{esc_html(label)}</span>{top_badge}'
             f'</a>'
             f'{flyout_html}'
             f'{sub_html}'
@@ -414,6 +512,7 @@ def render_admin_shell(
     }}
     .ws-nav-group {{ position: relative; }}
     .ws-nav-link {{
+      position: relative;
       display: flex;
       align-items: center;
       gap: 10px;
@@ -455,21 +554,57 @@ def render_admin_shell(
       border-color: rgba(255,255,255,0.28);
     }}
     .ws-subnav {{
-      padding: 4px 0 6px 40px;
+      padding: 4px 0 6px 26px;
       display: flex;
       flex-direction: column;
       gap: 2px;
     }}
     .ws-subnav-link {{
-      display: block;
+      display: flex;
+      align-items: center;
+      gap: 8px;
       padding: 5px 10px;
-      border-radius: 5px;
+      border-radius: 6px;
       color: #cbd5e1;
       text-decoration: none;
       font-size: 12.5px;
     }}
+    .ws-subnav-icon {{
+      flex-shrink: 0;
+      opacity: 0.92;
+      transition: transform 140ms ease, opacity 140ms ease;
+    }}
+    .ws-update-count {{
+      margin-left: auto;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: #f59e0b;
+      color: #0f172a;
+      font-size: 11px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+      flex-shrink: 0;
+    }}
+    html.ws-sidebar-collapsed .ws-nav-link .ws-update-count {{
+      position: absolute;
+      top: 4px;
+      right: 6px;
+      min-width: 15px;
+      height: 15px;
+      font-size: 10px;
+      padding: 0 3px;
+    }}
+    .ws-subnav-link:hover .ws-subnav-icon, .ws-flyout-link:hover .ws-subnav-icon {{
+      opacity: 1;
+      transform: scale(1.08);
+    }}
     .ws-subnav-link:hover {{ color: #fff; background: rgba(255,255,255,0.06); }}
-    .ws-subnav-link.is-current {{ color: var(--ws-subactive); font-weight: 600; }}
+    .ws-subnav-link.is-current {{ color: var(--ws-subactive); font-weight: 600; background: rgba(255,255,255,0.05); }}
     .ws-sidebar-footer {{
       flex-shrink: 0;
       margin-top: auto;
@@ -538,16 +673,18 @@ def render_admin_shell(
       gap: 2px;
     }}
     .ws-flyout-link {{
-      display: block;
-      padding: 5px 10px;
-      border-radius: 5px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 6px;
       color: #cbd5e1;
       text-decoration: none;
       font-size: 12.5px;
       white-space: nowrap;
     }}
     .ws-flyout-link:hover {{ background: var(--ws-sidebar-hover); color: #ffffff; }}
-    .ws-flyout-link.is-current {{ color: var(--ws-subactive); font-weight: 600; }}
+    .ws-flyout-link.is-current {{ color: var(--ws-subactive); font-weight: 600; background: rgba(255,255,255,0.05); }}
 
     /* Minimized Floating-Icons Sidebar Mode */
     html.ws-sidebar-collapsed .ws-sidebar {{

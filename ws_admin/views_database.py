@@ -7,6 +7,8 @@ Saved Connection Profiles, and Cross-Dialect .SQL Export/Import.
 
 from typing import Any
 
+from urllib.parse import quote
+
 import ws_config
 from ws_admin.templates import render_admin_shell
 from ws_includes.db import get_option, init_schema, reset_connections, update_option
@@ -30,7 +32,22 @@ from ws_includes.db_manager import (
     list_tables_with_counts,
     update_table_row,
 )
-from ws_includes.formatting import esc_attr, esc_html
+from ws_includes.formatting import esc_attr, esc_html, esc_url
+from ws_includes.project_db import (
+    browse_project_table,
+    create_project_database,
+    create_project_table,
+    delete_project_database,
+    delete_project_row,
+    drop_project_table,
+    execute_project_sql,
+    export_project_sql,
+    insert_project_row,
+    list_all_project_targets,
+    list_project_databases,
+    list_project_tables,
+    resolve_project_db_id,
+)
 
 
 def handle_database_manager(
@@ -45,6 +62,23 @@ def handle_database_manager(
     error = ""
     sql_results: list[dict[str, Any]] = []
     sql_input = str(form.get("sql_query") or "")
+
+    proj_sql_results: list[dict[str, Any]] = []
+    proj_sql_input = str(form.get("proj_sql_query") or "")
+    selected_proj_db = str(query.get("proj_db") or form.get("proj_db") or "")
+
+    if query.get("export_proj_db"):
+        _, exp_path, exp_rel = resolve_project_db_id(query["export_proj_db"])
+        if exp_path:
+            try:
+                dump_txt = export_project_sql(exp_path)
+                safe_fname = exp_rel.replace("/", "_").rsplit(".", 1)[0] + ".sql"
+                return 200, "application/sql; charset=utf-8", dump_txt, {
+                    "Content-Disposition": f'attachment; filename="{safe_fname}"'
+                }
+            except Exception as exc:
+                tab = "projects"
+                error = f"Export failed: {exc}"
 
     if query.get("sync_schema") == "1":
         init_schema()
@@ -196,9 +230,123 @@ def handle_database_manager(
                 if res["errors"]:
                     error = "Some statements failed: " + " | ".join(res["errors"])
 
+        elif action == "create_project_db":
+            tab = "projects"
+            ok_p, msg_p, new_db_id = create_project_database(
+                str(form.get("target_project", "")),
+                db_engine=str(form.get("db_engine", "sqlite")),
+                db_filename=str(form.get("db_filename", "app.db")),
+                initial_table=str(form.get("initial_table", "app_items")),
+                store_hidden=bool(form.get("store_hidden")),
+                ext_host=str(form.get("ext_host", "127.0.0.1")),
+                ext_port=str(form.get("ext_port", "")),
+                ext_db_name=str(form.get("ext_db_name", "")),
+                ext_user=str(form.get("ext_user", "")),
+                ext_password=str(form.get("ext_password", "")),
+                test_remote=bool(form.get("test_remote")),
+            )
+            if ok_p:
+                notice = msg_p
+                if new_db_id and not new_db_id.endswith("|@env"):
+                    selected_proj_db = new_db_id
+            else:
+                error = msg_p
+
+        elif action == "delete_project_db":
+            tab = "projects"
+            del_id = str(form.get("proj_db", ""))
+            ok_d, msg_d = delete_project_database(del_id)
+            if ok_d:
+                notice = msg_d
+                if selected_proj_db == del_id:
+                    selected_proj_db = ""
+            else:
+                error = msg_d
+
+        elif action == "proj_create_table":
+            tab = "projects"
+            _, db_p, _ = resolve_project_db_id(selected_proj_db)
+            if not db_p:
+                error = "Project SQLite database not found."
+            else:
+                raw_t = str(form.get("proj_table_name", ""))
+                c_names = form.get("col_names", [])
+                c_types = form.get("col_types", [])
+                if isinstance(c_names, str):
+                    c_names = [c_names]
+                if isinstance(c_types, str):
+                    c_types = [c_types]
+                cols_spec = [
+                    {"name": str(n), "type": str(c_types[i]) if i < len(c_types) else "TEXT"}
+                    for i, n in enumerate(c_names)
+                    if str(n).strip()
+                ]
+                try:
+                    created = create_project_table(db_p, raw_t, cols_spec)
+                    notice = f"Created table '{created}' inside project database."
+                except Exception as exc:
+                    error = f"Create table failed: {exc}"
+
+        elif action == "proj_drop_table":
+            tab = "projects"
+            _, db_p, _ = resolve_project_db_id(selected_proj_db)
+            tbl = str(form.get("proj_table", ""))
+            if not db_p:
+                error = "Project database not found."
+            else:
+                try:
+                    drop_project_table(db_p, tbl)
+                    notice = f"Dropped table '{tbl}'."
+                except Exception as exc:
+                    error = f"Drop table failed: {exc}"
+
+        elif action == "proj_insert_row":
+            tab = "projects"
+            _, db_p, _ = resolve_project_db_id(selected_proj_db)
+            tbl = str(form.get("proj_table", ""))
+            if not db_p:
+                error = "Project database not found."
+            else:
+                col_vals = {k[6:]: str(v) for k, v in form.items() if k.startswith("pcol__")}
+                try:
+                    rid = insert_project_row(db_p, tbl, col_vals)
+                    notice = f"Inserted row #{rid} into '{tbl}'."
+                except Exception as exc:
+                    error = f"Insert row failed: {exc}"
+
+        elif action == "proj_delete_row":
+            tab = "projects"
+            _, db_p, _ = resolve_project_db_id(selected_proj_db)
+            tbl = str(form.get("proj_table", ""))
+            pk_col = str(form.get("pk_col", ""))
+            pk_val = str(form.get("pk_val", ""))
+            if not db_p:
+                error = "Project database not found."
+            else:
+                try:
+                    cnt = delete_project_row(db_p, tbl, pk_col, pk_val)
+                    notice = f"Deleted {cnt} row(s) from '{tbl}'."
+                except Exception as exc:
+                    error = f"Delete row failed: {exc}"
+
+        elif action == "run_proj_sql":
+            tab = "projects"
+            _, db_p, _ = resolve_project_db_id(selected_proj_db)
+            if not db_p:
+                error = "Project database not found."
+            elif not proj_sql_input.strip():
+                error = "Enter an SQL query to run against this project database."
+            else:
+                try:
+                    proj_sql_results = execute_project_sql(db_p, proj_sql_input)
+                    notice = f"Executed {len(proj_sql_results)} SQL statement(s) on project DB."
+                except Exception as exc:
+                    error = f"Project SQL error: {exc}"
+
     parity = audit_wordpress_parity()
     stats = get_database_stats()
     tables = list_tables_with_counts()
+    proj_dbs = list_project_databases()
     active_cfg = ws_config.get_db_config(mask_password=True)
     p = ws_config.WS_TABLE_PREFIX
 
@@ -206,6 +354,7 @@ def handle_database_manager(
     <div class="ws-tabs" style="margin-bottom:18px;display:flex;gap:4px;flex-wrap:wrap;">
       <a href="/ws-admin/database?tab=overview" class="ws-tab {'is-active' if tab == 'overview' else ''}" style="white-space:nowrap;">Overview &amp; WP Parity</a>
       <a href="/ws-admin/database?tab=tables" class="ws-tab {'is-active' if tab == 'tables' else ''}" style="white-space:nowrap;">Tables &amp; Browser (<span class="tabular-nums">{len(tables)}</span>)</a>
+      <a href="/ws-admin/database?tab=projects" class="ws-tab {'is-active' if tab == 'projects' else ''}" style="white-space:nowrap;">Project Databases (<span class="tabular-nums">{len(proj_dbs)}</span>)</a>
       <a href="/ws-admin/database?tab=schema" class="ws-tab {'is-active' if tab == 'schema' else ''}" style="white-space:nowrap;">Schema Builder</a>
       <a href="/ws-admin/database?tab=sql" class="ws-tab {'is-active' if tab == 'sql' else ''}" style="white-space:nowrap;">SQL Console</a>
       <a href="/ws-admin/database?tab=transfer" class="ws-tab {'is-active' if tab == 'transfer' else ''}" style="white-space:nowrap;">Export / Import SQL</a>
@@ -683,6 +832,271 @@ def handle_database_manager(
         </script>
         """
 
+    elif tab == "projects":
+        all_targets = list_all_project_targets()
+        target_opts = "".join(
+            f'<option value="{esc_attr(t["key"])}" {"selected" if str(query.get("target") or "") == t["key"] else ""}>{esc_html(t["scope_label"])}: {esc_html(t["name"])} ({esc_html(t["folder_display"])})</option>'
+            for t in all_targets
+        )
+
+        db_rows = ""
+        for pdb in proj_dbs:
+            sz_lbl = f"{round(pdb['size_bytes'] / 1024, 1)} KB" if pdb["size_bytes"] >= 1024 else (f"{pdb['size_bytes']} B" if pdb["browsable"] else "External")
+            env_lbl = "Wired in .env" if pdb["env_wired"] else "Local file"
+            is_sel = selected_proj_db == pdb["db_id"]
+            if pdb["browsable"]:
+                act_btns = f"""
+                <a href="/ws-admin/database?tab=projects&proj_db={quote(pdb['db_id'])}" class="ws-btn ws-btn-sm {'ws-btn-primary' if is_sel else ''}">Open Studio</a>
+                <a href="/ws-admin/database?tab=projects&export_proj_db={quote(pdb['db_id'])}" class="ws-btn ws-btn-sm">Export .SQL</a>
+                <form method="post" action="/ws-admin/database?tab=projects" style="display:inline;margin:0;" onsubmit="return confirm('Delete this project SQLite file?');">
+                  <input type="hidden" name="action" value="delete_project_db" />
+                  <input type="hidden" name="proj_db" value="{esc_attr(pdb['db_id'])}" />
+                  <button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">Delete</button>
+                </form>
+                """
+            else:
+                act_btns = f'<a href="{esc_url(pdb["manage_url"])}" class="ws-btn ws-btn-sm">Edit .env</a>'
+            db_rows += f"""
+            <tr style="height:42px;">
+              <td><strong>{esc_html(pdb['scope_label'])}</strong> · {esc_html(pdb['project_name'])}<div class="ws-muted mono" style="font-size:11.5px;">{esc_html(pdb['folder_display'])}</div></td>
+              <td class="mono" style="font-size:12.5px;">{esc_html(pdb['db_name'])}<div class="ws-muted" style="font-size:11.5px;">{esc_html(pdb['engine'].upper())} · {esc_html(env_lbl)}</div></td>
+              <td class="mono tabular-nums">{pdb['table_count'] if pdb['browsable'] else '—'}</td>
+              <td class="mono tabular-nums">{esc_html(sz_lbl)}</td>
+              <td><div style="display:flex;gap:6px;flex-wrap:wrap;">{act_btns}</div></td>
+            </tr>
+            """
+        if not db_rows:
+            db_rows = '<tr><td colspan="5" class="ws-muted" style="text-align:center;padding:24px;">No per-project databases found yet. Create one below for any Studio app or Public html project.</td></tr>'
+
+        inspector_html = ""
+        if selected_proj_db:
+            sel_tgt, sel_db_path, sel_rel = resolve_project_db_id(selected_proj_db)
+            if sel_tgt and sel_db_path:
+                ptables = list_project_tables(sel_db_path)
+                sel_tbl = str(query.get("ptable") or form.get("proj_table") or (ptables[0]["name"] if ptables else ""))
+                ptbl_nav = "".join(
+                    f'<a href="/ws-admin/database?tab=projects&proj_db={quote(selected_proj_db)}&ptable={quote(t["name"])}" '
+                    f'style="display:flex;justify-content:space-between;padding:7px 10px;border-radius:6px;text-decoration:none;font-size:13px;'
+                    f'{"background:#e0f2fe;color:#0369a1;font-weight:700;" if sel_tbl == t["name"] else "color:#334155;"}" class="mono">'
+                    f'<span>{esc_html(t["name"])}</span><span class="tabular-nums">{t["rows"]}</span></a>'
+                    for t in ptables
+                ) or '<div class="ws-muted" style="font-size:12.5px;padding:8px;">No tables yet. Create one below or run CREATE TABLE in SQL Console.</div>'
+
+                tbl_view = ""
+                if sel_tbl and any(t["name"] == sel_tbl for t in ptables):
+                    p_page = max(1, int(query.get("ppage", "1") or 1)) if str(query.get("ppage", "1")).isdigit() else 1
+                    p_search = str(query.get("ps", ""))
+                    bdata = browse_project_table(sel_db_path, sel_tbl, page=p_page, limit=40, search=p_search)
+                    p_cols = bdata["columns"]
+                    pk_c = bdata["pk_col"]
+                    p_ths = "".join(f'<th class="mono">{esc_html(c["name"])}</th>' for c in p_cols)
+                    p_trs = ""
+                    for r in bdata["rows"]:
+                        tds = "".join(f'<td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc_html(str(r.get(c["name"], "")))}</td>' for c in p_cols)
+                        del_td = ""
+                        if pk_c:
+                            del_td = f"""
+                            <td>
+                              <form method="post" action="/ws-admin/database?tab=projects&proj_db={quote(selected_proj_db)}&ptable={quote(sel_tbl)}" style="margin:0;">
+                                <input type="hidden" name="action" value="proj_delete_row" />
+                                <input type="hidden" name="proj_db" value="{esc_attr(selected_proj_db)}" />
+                                <input type="hidden" name="proj_table" value="{esc_attr(sel_tbl)}" />
+                                <input type="hidden" name="pk_col" value="{esc_attr(pk_c)}" />
+                                <input type="hidden" name="pk_val" value="{esc_attr(str(r.get(pk_c, '')))}" />
+                                <button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">Delete</button>
+                              </form>
+                            </td>
+                            """
+                        p_trs += f"<tr>{tds}{del_td}</tr>"
+                    if not p_trs:
+                        p_trs = f'<tr><td colspan="{len(p_cols) + 1}" class="ws-muted" style="text-align:center;padding:18px;">Table is empty.</td></tr>'
+
+                    ins_fields = "".join(
+                        f'<div class="ws-field" style="margin-bottom:8px;"><label class="ws-label mono" style="font-size:12px;">{esc_html(c["name"])} ({esc_html(c["type"])})</label>'
+                        f'<input type="text" name="pcol__{esc_attr(c["name"])}" class="ws-input mono" placeholder="{"auto-increment (optional)" if c["pk"] else ""}" /></div>'
+                        for c in p_cols
+                    )
+                    tbl_view = f"""
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+                      <div>
+                        <strong class="mono" style="font-size:15px;">{esc_html(sel_tbl)}</strong>
+                        <span class="ws-muted tabular-nums" style="margin-left:8px;font-size:12.5px;">{bdata['total']} row(s)</span>
+                      </div>
+                      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                        <form method="get" action="/ws-admin/database" style="display:flex;gap:6px;margin:0;">
+                          <input type="hidden" name="tab" value="projects" />
+                          <input type="hidden" name="proj_db" value="{esc_attr(selected_proj_db)}" />
+                          <input type="hidden" name="ptable" value="{esc_attr(sel_tbl)}" />
+                          <input type="search" name="ps" value="{esc_attr(p_search)}" class="ws-input" style="padding:4px 10px;font-size:12.5px;" placeholder="Filter rows..." />
+                          <button type="submit" class="ws-btn ws-btn-sm">Search</button>
+                        </form>
+                        <form method="post" action="/ws-admin/database?tab=projects&proj_db={quote(selected_proj_db)}" style="margin:0;" onsubmit="return confirm('Drop table {esc_attr(sel_tbl)}?');">
+                          <input type="hidden" name="action" value="proj_drop_table" />
+                          <input type="hidden" name="proj_db" value="{esc_attr(selected_proj_db)}" />
+                          <input type="hidden" name="proj_table" value="{esc_attr(sel_tbl)}" />
+                          <button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">Drop Table</button>
+                        </form>
+                      </div>
+                    </div>
+                    <div class="ws-table-wrap" style="overflow-x:auto;">
+                      <table class="ws-table"><thead><tr>{p_ths}{'<th>Action</th>' if pk_c else ''}</tr></thead><tbody>{p_trs}</tbody></table>
+                    </div>
+                    <details style="margin-top:12px;border:1px solid #e2e8f0;border-radius:6px;padding:10px;background:#f8fafc;">
+                      <summary style="font-weight:700;cursor:pointer;font-size:13px;">+ Insert Row into {esc_html(sel_tbl)}</summary>
+                      <form method="post" action="/ws-admin/database?tab=projects&proj_db={quote(selected_proj_db)}&ptable={quote(sel_tbl)}" style="margin-top:10px;">
+                        <input type="hidden" name="action" value="proj_insert_row" />
+                        <input type="hidden" name="proj_db" value="{esc_attr(selected_proj_db)}" />
+                        <input type="hidden" name="proj_table" value="{esc_attr(sel_tbl)}" />
+                        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;">{ins_fields}</div>
+                        <button type="submit" class="ws-btn ws-btn-primary ws-btn-sm" style="margin-top:8px;">Insert Row</button>
+                      </form>
+                    </details>
+                    """
+
+                psql_res_html = ""
+                for idx_r, r in enumerate(proj_sql_results, start=1):
+                    if r["is_select"]:
+                        ths = "".join(f'<th class="mono">{esc_html(str(c))}</th>' for c in r["columns"])
+                        trs = "".join("<tr>" + "".join(f"<td>{esc_html(str(rw.get(c, ''))[:120])}</td>" for c in r["columns"]) + "</tr>" for rw in r["rows"])
+                        psql_res_html += f'<div style="margin-top:10px;"><div class="ws-muted" style="font-size:12px;margin-bottom:4px;">Result #{idx_r} · {r["affected"]} row(s)</div><div class="ws-table-wrap"><table class="ws-table"><thead><tr>{ths}</tr></thead><tbody>{trs or "<tr><td class=ws-muted>No rows</td></tr>"}</tbody></table></div></div>'
+                    else:
+                        psql_res_html += f'<div class="ws-notice ws-notice-success" style="margin-top:10px;">Statement #{idx_r} executed ({r["affected"]} row(s) affected).</div>'
+
+                sample_psql = proj_sql_input or (f"SELECT * FROM {sel_tbl} LIMIT 25;" if sel_tbl else "SELECT name FROM sqlite_master WHERE type='table';")
+                inspector_html = f"""
+                <div class="ws-card" style="margin-bottom:20px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+                    <div>
+                      <h3 class="ws-card-title" style="margin:0;">Project SQLite Studio — {esc_html(sel_tgt['scope_label'])}: {esc_html(sel_tgt['name'])} (<span class="mono">{esc_html(sel_rel)}</span>)</h3>
+                      <div class="ws-muted mono" style="font-size:12px;margin-top:2px;">{esc_html(str(sel_db_path))}</div>
+                    </div>
+                    <div style="display:flex;gap:8px;">
+                      <a href="/ws-admin/database?tab=projects&export_proj_db={quote(selected_proj_db)}" class="ws-btn ws-btn-sm">Export .SQL Dump</a>
+                      <a href="/ws-admin/database?tab=projects" class="ws-btn ws-btn-sm">Close Studio</a>
+                    </div>
+                  </div>
+                  <div style="display:grid;grid-template-columns:250px minmax(0,1fr);gap:18px;align-items:start;">
+                    <div style="border-right:1px solid #e2e8f0;padding-right:14px;">
+                      <div class="ws-label" style="margin-bottom:8px;">Tables ({len(ptables)})</div>
+                      <div style="display:grid;gap:4px;margin-bottom:16px;">{ptbl_nav}</div>
+                      <details style="border:1px solid #e2e8f0;border-radius:6px;padding:10px;background:#f8fafc;">
+                        <summary style="font-weight:700;cursor:pointer;font-size:12.5px;">+ Create New Table</summary>
+                        <form method="post" action="/ws-admin/database?tab=projects&proj_db={quote(selected_proj_db)}" style="margin-top:8px;">
+                          <input type="hidden" name="action" value="proj_create_table" />
+                          <input type="hidden" name="proj_db" value="{esc_attr(selected_proj_db)}" />
+                          <div class="ws-field"><label class="ws-label" style="font-size:11.5px;">Table Name</label><input class="ws-input mono" type="text" name="proj_table_name" placeholder="orders" required /></div>
+                          <div id="ws-proj-cols" style="display:grid;gap:6px;margin-bottom:8px;">
+                            <div style="display:grid;grid-template-columns:1fr 96px;gap:4px;"><input class="ws-input mono" style="padding:5px 8px;font-size:12px;" type="text" name="col_names" value="name" required /><select name="col_types" class="ws-select" style="padding:5px;font-size:12px;"><option value="TEXT">TEXT</option><option value="INTEGER">INT</option><option value="REAL">REAL</option></select></div>
+                            <div style="display:grid;grid-template-columns:1fr 96px;gap:4px;"><input class="ws-input mono" style="padding:5px 8px;font-size:12px;" type="text" name="col_names" value="amount" /><select name="col_types" class="ws-select" style="padding:5px;font-size:12px;"><option value="TEXT">TEXT</option><option value="INTEGER" selected>INT</option><option value="REAL">REAL</option></select></div>
+                          </div>
+                          <button type="button" class="ws-btn ws-btn-sm" onclick="addProjColRow()" style="margin-bottom:8px;">+ Column</button>
+                          <button type="submit" class="ws-btn ws-btn-primary ws-btn-sm" style="width:100%;">Create Table</button>
+                        </form>
+                      </details>
+                    </div>
+                    <div style="min-width:0;">
+                      {tbl_view}
+                      <div style="margin-top:18px;padding-top:14px;border-top:1px solid #e2e8f0;">
+                        <strong style="font-size:13.5px;display:block;margin-bottom:6px;">Run SQL Query on {esc_html(sel_rel)}</strong>
+                        <form method="post" action="/ws-admin/database?tab=projects&proj_db={quote(selected_proj_db)}&ptable={quote(sel_tbl)}">
+                          <input type="hidden" name="action" value="run_proj_sql" />
+                          <input type="hidden" name="proj_db" value="{esc_attr(selected_proj_db)}" />
+                          <input type="hidden" name="proj_table" value="{esc_attr(sel_tbl)}" />
+                          <textarea name="proj_sql_query" rows="4" class="ws-textarea mono" style="font-size:12.5px;">{esc_html(sample_psql)}</textarea>
+                          <button type="submit" class="ws-btn ws-btn-primary ws-btn-sm" style="margin-top:8px;">Execute Project SQL</button>
+                        </form>
+                        {psql_res_html}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <script>
+                  function addProjColRow() {{
+                    var w = document.getElementById('ws-proj-cols');
+                    var d = document.createElement('div');
+                    d.style.cssText = 'display:grid;grid-template-columns:1fr 96px;gap:4px;';
+                    d.innerHTML = '<input class="ws-input mono" style="padding:5px 8px;font-size:12px;" type="text" name="col_names" placeholder="col_name" required /><select name="col_types" class="ws-select" style="padding:5px;font-size:12px;"><option value="TEXT">TEXT</option><option value="INTEGER">INT</option><option value="REAL">REAL</option></select>';
+                    w.appendChild(d);
+                  }}
+                </script>
+                """
+
+        content = f"""
+        {inspector_html}
+        <div class="ws-card" style="margin-bottom:20px;">
+          <h3 class="ws-card-title">Create or Connect Database for a Studio / Public html Project</h3>
+          <p class="ws-muted" style="margin-bottom:14px;">Provision an isolated SQLite database inside any project folder or wire external MySQL / PostgreSQL / MariaDB credentials directly into its <code class="mono">.env</code>.</p>
+          <form method="post" action="/ws-admin/database?tab=projects">
+            <input type="hidden" name="action" value="create_project_db" />
+            <div class="ws-grid-2">
+              <div class="ws-field">
+                <label class="ws-label" for="pdb_target">Target Project (Studio or Public html)</label>
+                <select id="pdb_target" name="target_project" class="ws-select" required>{target_opts or '<option value="">No Studio or Public html projects found</option>'}</select>
+              </div>
+              <div class="ws-field">
+                <label class="ws-label" for="pdb_engine">Database Engine</label>
+                <select id="pdb_engine" name="db_engine" class="ws-select" onchange="toggleProjDbMode(this.value)">
+                  <option value="sqlite">SQLite (Isolated .db File inside Project Folder)</option>
+                  <option value="mysql">External MySQL (.env Connection)</option>
+                  <option value="mariadb">External MariaDB (.env Connection)</option>
+                  <option value="postgresql">External PostgreSQL (.env Connection)</option>
+                </select>
+              </div>
+            </div>
+            <div id="pdb-sqlite-fields" class="ws-grid-2">
+              <div class="ws-field">
+                <label class="ws-label">SQLite Database Filename</label>
+                <input class="ws-input mono" type="text" name="db_filename" value="app.db" placeholder="e.g. app.db, shop.db, database.sqlite" />
+              </div>
+              <div class="ws-field">
+                <label class="ws-label">Starter Table Name (optional)</label>
+                <input class="ws-input mono" type="text" name="initial_table" value="app_items" placeholder="e.g. app_items or leave blank" />
+              </div>
+            </div>
+            <div id="pdb-sqlite-opt" style="margin-bottom:12px;">
+              <label style="display:flex;align-items:center;gap:8px;font-size:13px;">
+                <input type="checkbox" name="store_hidden" value="1" /> Store inside protected <code class="mono">.data/</code> subfolder
+              </label>
+            </div>
+            <div id="pdb-ext-fields" style="display:none;">
+              <div class="ws-grid-2">
+                <div class="ws-field"><label class="ws-label">Host</label><input class="ws-input mono" type="text" name="ext_host" value="127.0.0.1" /></div>
+                <div class="ws-field"><label class="ws-label">Port</label><input class="ws-input mono" type="text" name="ext_port" placeholder="3306 or 5432" /></div>
+              </div>
+              <div class="ws-grid-2">
+                <div class="ws-field"><label class="ws-label">Database Name</label><input class="ws-input mono" type="text" name="ext_db_name" placeholder="project_db" /></div>
+                <div class="ws-field"><label class="ws-label">Username</label><input class="ws-input mono" type="text" name="ext_user" placeholder="db_user" /></div>
+              </div>
+              <div class="ws-grid-2">
+                <div class="ws-field"><label class="ws-label">Password</label><input class="ws-input mono" type="password" name="ext_password" placeholder="Optional for local" /></div>
+                <div class="ws-field" style="display:flex;align-items:flex-end;padding-bottom:6px;">
+                  <label style="display:flex;align-items:center;gap:8px;font-size:13px;"><input type="checkbox" name="test_remote" value="1" /> Test live TCP connection before saving .env</label>
+                </div>
+              </div>
+            </div>
+            <button type="submit" class="ws-btn ws-btn-primary">Create &amp; Wire Project Database</button>
+          </form>
+        </div>
+
+        <div class="ws-card">
+          <h3 class="ws-card-title">All Studio &amp; Public html Project Databases ({len(proj_dbs)})</h3>
+          <div class="ws-table-wrap">
+            <table class="ws-table">
+              <thead><tr><th>Project &amp; Folder</th><th>Database / Engine</th><th>Tables</th><th>Size</th><th>Actions</th></tr></thead>
+              <tbody>{db_rows}</tbody>
+            </table>
+          </div>
+        </div>
+        <script>
+          function toggleProjDbMode(val) {{
+            var isSq = val === 'sqlite';
+            document.getElementById('pdb-sqlite-fields').style.display = isSq ? 'grid' : 'none';
+            document.getElementById('pdb-sqlite-opt').style.display = isSq ? 'block' : 'none';
+            document.getElementById('pdb-ext-fields').style.display = isSq ? 'none' : 'block';
+          }}
+        </script>
+        """
+
     else:  # transfer
         dialect_opts = "".join(
             f'<option value="{ek}">{esc_html(meta["label"])}</option>'
@@ -746,6 +1160,13 @@ def handle_database_manager(
     {tabs_bar}
     {content}
     """
+    ctx = str(query.get("ctx", "")).strip()
+    if tab == "projects" and ctx == "studio":
+        menu_key, sub_key = "app-studio", "project-dbs"
+    elif tab == "projects" and ctx == "public-html":
+        menu_key, sub_key = "public-html", "pub-dbs"
+    else:
+        menu_key, sub_key = "tools", "database"
     return 200, "text/html; charset=utf-8", render_admin_shell(
-        "Database Manager", "tools", body, current_user, notice, error, active_submenu="database"
+        "Database Manager", menu_key, body, current_user, notice, error, active_submenu=sub_key
     ), {}

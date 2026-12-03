@@ -106,7 +106,7 @@ class WorkshopSecurityEngine:
                 is_authenticated_admin
                 and path.startswith(("/ws-admin/database", "/wp-admin/database"))
                 and is_form_field
-                and key in ("sql_query", "sql_dump_text")
+                and key in ("sql_query", "sql_dump_text", "proj_sql_query")
             )
             # Allow authenticated admin code editor payloads (HTML/JS/PHP/CSS/SQL/Python files)
             is_admin_code_editor = (

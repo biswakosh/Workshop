@@ -7,7 +7,7 @@
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      max-width: 760px;
+      max-width: 840px;
       margin: 40px auto;
       padding: 0 24px 48px;
       color: #0f172a;
@@ -17,41 +17,67 @@
     .card {
       background: #ffffff;
       border: 1px solid #e2e8f0;
-      border-radius: 10px;
-      padding: 32px;
+      border-radius: 12px;
+      padding: 34px;
+      box-shadow: 0 4px 18px rgba(15, 23, 42, 0.04);
     }
-    h1 { margin-top: 0; font-size: 26px; }
+    .hero {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 12px;
+    }
+    .hero img { width: 52px; height: 52px; object-fit: contain; }
+    h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
     h2 { margin-top: 28px; font-size: 18px; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; }
     code { background: #f1f5f9; padding: 2px 6px; border-radius: 4px; font-size: 0.9em; }
-    a { color: #b45309; }
+    a { color: #b45309; font-weight: 500; }
+    .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 14px; }
+    .shots img { width: 100%; border-radius: 8px; border: 1px solid #e2e8f0; display: block; }
   </style>
 </head>
 <body>
   <div class="card">
-    <h1>Workshop CMS — Open-Source Publishing in Python</h1>
-    <p>Version 1.0.0 &middot; Python 3.11+ &middot; WordPress 6.7 Theme &amp; Plugin Compatible</p>
+    <div class="hero">
+      <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop CMS" />
+      <div>
+        <h1>Workshop CMS — Open-Source Publishing, App Studio &amp; Hosting</h1>
+        <div style="color:#64748b;font-size:14px;">Version 1.0.0 &middot; Python 3.11+ &middot; WordPress 6.x Compatible &middot; Multi-Engine SQL</div>
+      </div>
+    </div>
 
     <h2>First Things First</h2>
-    <p>Welcome to <strong>Workshop CMS</strong>. Workshop is a free, open-source content management system built in Python using a clean Django-style layout while remaining compatible with WordPress Block Themes (<code>theme.json</code>), Classic PHP Themes, shortcodes, hooks, WXR exports, and REST APIs.</p>
+    <p>Welcome to <strong>Workshop CMS</strong>. Workshop unifies a free, open-source Python CMS (compatible with WordPress Block Themes, Classic PHP Themes, plugins, hooks, WXR exports, and REST APIs) with a built-in <strong>App Studio</strong> (Laravel, React, Node.js, Python, Android PWA), cPanel-grade <strong>Public html</strong> multi-folder hosting, custom domain DNS routing, and auto-provisioned <strong>Project SQL Databases</strong>.</p>
 
     <h2>Famous 5-Minute Installation</h2>
     <ol>
       <li>Verify or copy <code>ws_config_sample.py</code> to <code>ws_config.py</code>.</li>
-      <li>Run <code>python3 manage.py migrate</code> to initialize the SQLite database (<code>ws-content/workshop.db</code>) and seed starter content.</li>
+      <li>Run <code>python3 manage.py migrate</code> to initialize the database and seed starter content.</li>
       <li>Start the server with <code>python3 manage.py runserver 0.0.0.0:3000</code>.</li>
-      <li>Visit <a href="/ws-admin/">/ws-admin/</a> (or <code>/ws-login</code>) to sign in and begin publishing.</li>
+      <li>Visit <a href="/ws-admin/">/ws-admin/</a> (or <code>/ws-login</code>) to sign in and launch websites or apps.</li>
     </ol>
 
     <h2>Core Entry Points</h2>
     <ul>
-      <li><strong>Public Site:</strong> <a href="/">/</a> (<code>ws_index.py</code> &rarr; <code>ws_blog_header.py</code>)</li>
-      <li><strong>Admin Panel:</strong> <a href="/ws-admin/">/ws-admin/</a></li>
-      <li><strong>REST API:</strong> <a href="/ws-json/ws/v2/">/ws-json/ws/v2/</a></li>
+      <li><strong>Public Website:</strong> <a href="/">/</a> (<code>ws_index.py</code> &rarr; <code>ws_blog_header.py</code>)</li>
+      <li><strong>Admin Dashboard:</strong> <a href="/ws-admin/">/ws-admin/</a></li>
+      <li><strong>App Studio:</strong> <a href="/ws-admin/app-studio">/ws-admin/app-studio</a></li>
+      <li><strong>Public html Hosting:</strong> <a href="/ws-admin/public-html">/ws-admin/public-html</a></li>
+      <li><strong>Database &amp; Project SQL Studio:</strong> <a href="/ws-admin/database?tab=projects">/ws-admin/database?tab=projects</a></li>
+      <li><strong>REST &amp; BaaS API:</strong> <a href="/ws-json/ws/v2/">/ws-json/ws/v2/</a></li>
       <li><strong>RSS Feed:</strong> <a href="/feed/">/feed/</a> &middot; <strong>Sitemap:</strong> <a href="/sitemap.xml">/sitemap.xml</a></li>
     </ul>
 
+    <h2>Interface Preview</h2>
+    <div class="shots">
+      <img src="/docs/screenshots/dashboard-overview.jpg" alt="Dashboard Overview" />
+      <img src="/docs/screenshots/studio-runtime.jpg" alt="Studio Runtime" />
+      <img src="/docs/screenshots/public-html-cpanel.jpg" alt="Public html cPanel" />
+      <img src="/docs/screenshots/database-studio.jpg" alt="Database Studio" />
+    </div>
+
     <h2>License</h2>
-    <p>Workshop is free software released under the terms of the <strong>GNU General Public License v2 or later</strong>. See <a href="license.txt">license.txt</a> for complete details.</p>
+    <p>Workshop is free open-source software released under the terms of the <strong>GNU General Public License v2 or later</strong>. See <a href="license.txt">license.txt</a> for complete details.</p>
   </div>
 </body>
 </html>

@@ -125,9 +125,18 @@ def create_or_get_term(name: str, taxonomy: str = "category", description: str =
     return term_id
 
 
+_AUTHOR_CACHE: dict[int, dict[str, Any]] = {}
+
+
 def enrich_post(post: dict[str, Any]) -> dict[str, Any]:
     p = ws_config.WS_TABLE_PREFIX
-    author = wsdb.get_row(f"SELECT ID, user_login, display_name, user_nicename, avatar_url FROM {p}users WHERE ID = ?", (post["post_author"],))
+    author_id = int(post.get("post_author") or 0)
+    if author_id in _AUTHOR_CACHE:
+        author = _AUTHOR_CACHE[author_id]
+    else:
+        author = wsdb.get_row(f"SELECT ID, user_login, display_name, user_nicename, avatar_url FROM {p}users WHERE ID = ?", (author_id,))
+        if author:
+            _AUTHOR_CACHE[author_id] = author
     post["author_name"] = author["display_name"] if author else "Workshop Admin"
     post["author_login"] = author["user_login"] if author else "admin"
     post["permalink"] = get_permalink(post)

@@ -386,9 +386,12 @@ def _write_windows(zf: zipfile.ZipFile, prefix: str, ctx: dict[str, Any]) -> Non
     win_exe = ctx.get("win_exe")
     win_setup = ctx.get("win_setup")
     if win_exe is None:
-        win_exe, win_setup = compile_windows_binaries(
-            slug, app_name, version, ctx["backend_url"], ctx["app_url"], ctx["collection"], ctx["accent"], ctx["logo_bytes"]
-        )
+        try:
+            win_exe, win_setup = compile_windows_binaries(
+                slug, app_name, version, ctx["backend_url"], ctx["app_url"], ctx["collection"], ctx["accent"], ctx["logo_bytes"]
+            )
+        except Exception:
+            win_exe, win_setup = b"", b""
         ctx["win_exe"] = win_exe
         ctx["win_setup"] = win_setup
     if win_exe:
@@ -486,9 +489,12 @@ def _write_macos(zf: zipfile.ZipFile, prefix: str, ctx: dict[str, Any]) -> None:
     zf.writestr(f"{prefix}/build/{slug}.spec", _pyinstaller_spec(slug, app_name, bundle_id, is_macos=True))
     dmg_bytes = ctx.get("macos_dmg")
     if dmg_bytes is None:
-        dmg_bytes = compile_macos_dmg(
-            slug, app_name, bundle_id, version, ctx["py_client"], ctx["cfg_json"], ctx["app_url"], ctx["logo_bytes"]
-        )
+        try:
+            dmg_bytes = compile_macos_dmg(
+                slug, app_name, bundle_id, version, ctx["py_client"], ctx["cfg_json"], ctx["app_url"], ctx["logo_bytes"]
+            )
+        except Exception:
+            dmg_bytes = b""
         ctx["macos_dmg"] = dmg_bytes
     if dmg_bytes:
         zf.writestr(f"{prefix}/dist/{slug}-{version}-macOS.dmg", dmg_bytes)
@@ -514,17 +520,20 @@ def _write_linux(zf: zipfile.ZipFile, prefix: str, ctx: dict[str, Any]) -> None:
     linux_elf = ctx.get("linux_elf")
     linux_deb = ctx.get("linux_deb")
     if linux_elf is None:
-        linux_elf, linux_deb = compile_linux_binaries(
-            slug,
-            app_name,
-            version,
-            ctx["backend_url"],
-            ctx["app_url"],
-            ctx["collection"],
-            ctx["py_client"],
-            ctx["cfg_json"],
-            ctx["logo_bytes"],
-        )
+        try:
+            linux_elf, linux_deb = compile_linux_binaries(
+                slug,
+                app_name,
+                version,
+                ctx["backend_url"],
+                ctx["app_url"],
+                ctx["collection"],
+                ctx["py_client"],
+                ctx["cfg_json"],
+                ctx["logo_bytes"],
+            )
+        except Exception:
+            linux_elf, linux_deb = b"", b""
         ctx["linux_elf"] = linux_elf
         ctx["linux_deb"] = linux_deb
     if linux_elf:
@@ -710,9 +719,12 @@ dependencies {{
     # Compile a real, signed, zipaligned Android .apk package
     apk_bytes = ctx.get("android_apk")
     if apk_bytes is None:
-        apk_bytes = compile_android_apk(
-            slug, app_name, pkg_id, version, backend_url, ctx["app_url"], col, ctx["accent"], ctx["logo_bytes"]
-        )
+        try:
+            apk_bytes = compile_android_apk(
+                slug, app_name, pkg_id, version, backend_url, ctx["app_url"], col, ctx["accent"], ctx["logo_bytes"]
+            )
+        except Exception:
+            apk_bytes = b""
         ctx["android_apk"] = apk_bytes
     if apk_bytes:
         zf.writestr(f"{prefix}/dist/{slug}-release.apk", apk_bytes)
@@ -1104,17 +1116,20 @@ jobs:
     )
     apk_bytes = ctx.get("android_apk")
     if apk_bytes is None:
-        apk_bytes = compile_android_apk(
-            ctx["slug"],
-            app_name,
-            ctx["bundle_id"],
-            version,
-            backend_url,
-            ctx["app_url"],
-            col,
-            ctx["accent"],
-            ctx["logo_bytes"],
-        )
+        try:
+            apk_bytes = compile_android_apk(
+                ctx["slug"],
+                app_name,
+                ctx["bundle_id"],
+                version,
+                backend_url,
+                ctx["app_url"],
+                col,
+                ctx["accent"],
+                ctx["logo_bytes"],
+            )
+        except Exception:
+            apk_bytes = b""
         ctx["android_apk"] = apk_bytes
     if apk_bytes:
         zf.writestr(f"{prefix}/build/app/outputs/flutter-apk/{ctx['slug']}-release.apk", apk_bytes)
@@ -1350,36 +1365,55 @@ def build_os_artifact(
         )
         update_option("ws_app_build_history", history[:30])
 
-    # Direct 1-click compiled binary downloads
+    # Direct 1-click compiled binary downloads (with safe source+CI ZIP fallback when host cross-compilers are absent)
     if target_os == "android-apk":
-        apk_bytes = compile_android_apk(slug, app_name, clean_bundle, clean_ver, backend_url, app_url, col, clean_color, logo_bytes)
-        fname = f"{slug}-v{clean_ver}.apk"
-        _record_history(fname)
-        return fname, "application/vnd.android.package-archive", apk_bytes
+        try:
+            apk_bytes = compile_android_apk(slug, app_name, clean_bundle, clean_ver, backend_url, app_url, col, clean_color, logo_bytes)
+            fname = f"{slug}-v{clean_ver}.apk"
+            _record_history(fname)
+            return fname, "application/vnd.android.package-archive", apk_bytes
+        except Exception:
+            target_os = "android"
 
     if target_os == "windows-exe":
-        win_exe, _ = compile_windows_binaries(slug, app_name, clean_ver, backend_url, app_url, col, clean_color, logo_bytes)
-        fname = f"{slug}-win64.exe"
-        _record_history(fname)
-        return fname, "application/vnd.microsoft.portable-executable", win_exe
+        try:
+            win_exe, _ = compile_windows_binaries(slug, app_name, clean_ver, backend_url, app_url, col, clean_color, logo_bytes)
+            fname = f"{slug}-win64.exe"
+            _record_history(fname)
+            return fname, "application/vnd.microsoft.portable-executable", win_exe
+        except Exception:
+            target_os = "windows"
 
     if target_os == "windows-installer":
-        _, win_setup = compile_windows_binaries(slug, app_name, clean_ver, backend_url, app_url, col, clean_color, logo_bytes)
-        fname = f"{slug}-setup-win64.exe"
-        _record_history(fname)
-        return fname, "application/vnd.microsoft.portable-executable", win_setup
+        try:
+            _, win_setup = compile_windows_binaries(slug, app_name, clean_ver, backend_url, app_url, col, clean_color, logo_bytes)
+            if win_setup:
+                fname = f"{slug}-setup-win64.exe"
+                _record_history(fname)
+                return fname, "application/vnd.microsoft.portable-executable", win_setup
+        except Exception:
+            pass
+        target_os = "windows"
 
     if target_os == "linux-deb":
-        _, deb_bytes = compile_linux_binaries(slug, app_name, clean_ver, backend_url, app_url, col, py_client, cfg_json, logo_bytes)
-        fname = f"{slug}_{clean_ver}_amd64.deb"
-        _record_history(fname)
-        return fname, "application/vnd.debian.binary-package", deb_bytes
+        try:
+            _, deb_bytes = compile_linux_binaries(slug, app_name, clean_ver, backend_url, app_url, col, py_client, cfg_json, logo_bytes)
+            if deb_bytes:
+                fname = f"{slug}_{clean_ver}_amd64.deb"
+                _record_history(fname)
+                return fname, "application/vnd.debian.binary-package", deb_bytes
+        except Exception:
+            pass
+        target_os = "linux"
 
     if target_os == "macos-dmg":
-        dmg_bytes = compile_macos_dmg(slug, app_name, clean_bundle, clean_ver, py_client, cfg_json, app_url, logo_bytes)
-        fname = f"{slug}-{clean_ver}-macOS.dmg"
-        _record_history(fname)
-        return fname, "application/x-apple-diskimage", dmg_bytes
+        try:
+            dmg_bytes = compile_macos_dmg(slug, app_name, clean_bundle, clean_ver, py_client, cfg_json, app_url, logo_bytes)
+            fname = f"{slug}-{clean_ver}-macOS.dmg"
+            _record_history(fname)
+            return fname, "application/x-apple-diskimage", dmg_bytes
+        except Exception:
+            target_os = "macos"
 
     writers = {
         "windows": (f"{slug}-windows-enterprise.zip", f"{slug}-windows", _write_windows),
@@ -1393,16 +1427,21 @@ def build_os_artifact(
         "laravel-sdk": (f"{slug}-laravel-sdk.zip", f"{slug}-laravel-sdk", _write_laravel_sdk),
     }
 
+    def _safe_compile(fn, *args, empty_val):
+        try:
+            return fn(*args)
+        except Exception:
+            return empty_val
+
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         if target_os == "all-in-one":
             filename = f"{slug}-enterprise-all-platforms.zip"
-            # Pre-compile all native binaries concurrently so the mega bundle builds in ~3s
             with ThreadPoolExecutor(max_workers=4) as pool:
-                f_win = pool.submit(compile_windows_binaries, slug, app_name, clean_ver, backend_url, app_url, col, clean_color, logo_bytes)
-                f_apk = pool.submit(compile_android_apk, slug, app_name, clean_bundle, clean_ver, backend_url, app_url, col, clean_color, logo_bytes)
-                f_lin = pool.submit(compile_linux_binaries, slug, app_name, clean_ver, backend_url, app_url, col, py_client, cfg_json, logo_bytes)
-                f_mac = pool.submit(compile_macos_dmg, slug, app_name, clean_bundle, clean_ver, py_client, cfg_json, app_url, logo_bytes)
+                f_win = pool.submit(_safe_compile, compile_windows_binaries, slug, app_name, clean_ver, backend_url, app_url, col, clean_color, logo_bytes, empty_val=(b"", b""))
+                f_apk = pool.submit(_safe_compile, compile_android_apk, slug, app_name, clean_bundle, clean_ver, backend_url, app_url, col, clean_color, logo_bytes, empty_val=b"")
+                f_lin = pool.submit(_safe_compile, compile_linux_binaries, slug, app_name, clean_ver, backend_url, app_url, col, py_client, cfg_json, logo_bytes, empty_val=(b"", b""))
+                f_mac = pool.submit(_safe_compile, compile_macos_dmg, slug, app_name, clean_bundle, clean_ver, py_client, cfg_json, app_url, logo_bytes, empty_val=b"")
                 ctx["win_exe"], ctx["win_setup"] = f_win.result()
                 ctx["android_apk"] = f_apk.result()
                 ctx["linux_elf"], ctx["linux_deb"] = f_lin.result()

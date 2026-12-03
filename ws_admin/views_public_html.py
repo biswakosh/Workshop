@@ -31,6 +31,15 @@ from urllib.parse import quote, urlparse
 import ws_config
 from ws_admin.templates import render_admin_shell
 from ws_includes.db import get_option, update_option
+from ws_includes.domain_manager import (
+    DOMAIN_REGISTRARS,
+    check_domain_dns_status,
+    generate_dns_setup_guide,
+    generate_verify_token,
+    is_valid_hostname,
+    normalize_hostname,
+    normalize_registrar,
+)
 from ws_includes.formatting import esc_attr, esc_html, esc_url
 
 
@@ -326,31 +335,49 @@ def save_public_html_settings(form: dict[str, Any]) -> tuple[bool, str]:
         update_option("siteurl", site_url)
         update_option("home", site_url)
 
+    # Clear conflicting Studio global '/' takeover when public_html claims '/'
+    if mode == "primary_root" or (mode == "project_root" and mount_clean == "/"):
+        st_cfg = get_option("ws_studio_routing", {})
+        if isinstance(st_cfg, dict) and st_cfg.get("homepage_action", "none") != "none":
+            st_cfg["homepage_action"] = "none"
+            update_option("ws_studio_routing", st_cfg)
+
     return True, "Public html cPanel & URL routing settings saved."
 
 
 def _normalize_hostname(raw: str) -> str:
-    val = str(raw or "").strip().lower()
-    if "://" in val:
-        parsed = urlparse(val)
-        val = (parsed.hostname or "").lower()
-    else:
-        val = val.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
-        if ":" in val:
-            val = val.split(":", 1)[0]
-    return val.strip().strip(".")
+    return normalize_hostname(raw)
 
 
 def _is_valid_hostname(host: str) -> bool:
-    if not host or len(host) > 253:
-        return False
-    if host == "localhost" or host.endswith(".localhost"):
-        labels = host.split(".")
-        return all(bool(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", lb)) for lb in labels)
-    if "." not in host:
-        return False
-    labels = host.split(".")
-    return all(bool(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", lb)) for lb in labels)
+    return is_valid_hostname(host)
+
+
+def _safe_doc_root(raw: str) -> str:
+    s = str(raw or "").replace("\\", "/").strip().strip("/")
+    if not s or s == "." or "\x00" in s:
+        return ""
+    ok, clean = _clean_rel_path(s)
+    if not ok:
+        return ""
+    if any(part.startswith(".") for part in clean.split("/")):
+        return ""
+    return clean
+
+
+def _check_studio_domain_conflict(host: str) -> str:
+    apps_meta = get_option("ws_mounted_apps", {})
+    if isinstance(apps_meta, dict):
+        for slug, info in apps_meta.items():
+            if not isinstance(info, dict):
+                continue
+            doms = {_normalize_hostname(str(d)) for d in (info.get("domains") or [])}
+            for rec in (info.get("domain_records") or []):
+                if isinstance(rec, dict):
+                    doms.add(_normalize_hostname(str(rec.get("host", ""))))
+            if host in doms:
+                return f"Studio app '{slug}'"
+    return ""
 
 
 def get_domain_bindings() -> list[dict[str, Any]]:
@@ -369,7 +396,10 @@ def get_domain_bindings() -> list[dict[str, Any]]:
         out.append({
             "host": host,
             "project": proj_clean if ok_p else "",
+            "doc_root": _safe_doc_root(str(item.get("doc_root", "") or "")),
             "kind": "subdomain" if item.get("kind") == "subdomain" else "domain",
+            "registrar": normalize_registrar(str(item.get("registrar", "custom"))),
+            "verify_token": str(item.get("verify_token") or generate_verify_token(host)),
             "enabled": bool(item.get("enabled", True)),
         })
     return out
@@ -388,6 +418,8 @@ def add_domain_binding(
     base_domain: str = "",
     custom_domain: str = "",
     include_www: bool = False,
+    registrar: str = "custom",
+    doc_root: str = "",
 ) -> tuple[bool, str]:
     ok_p, target_dir, clean_proj = _resolve_pub_path(project_rel)
     if not ok_p or not target_dir.is_dir():
@@ -413,18 +445,64 @@ def add_domain_binding(
         if include_www and not dom_part.startswith("www."):
             hosts_to_add.append(f"www.{dom_part}")
 
+    clean_reg = normalize_registrar(registrar)
+    clean_doc = _safe_doc_root(doc_root)
+    if clean_doc:
+        doc_dir = (target_dir / clean_doc).resolve()
+        if not _is_within_dir(doc_dir, target_dir) or not doc_dir.is_dir():
+            return False, f"Document root subfolder '{clean_doc}' does not exist inside public_html/{clean_proj}."
+
+    for h in hosts_to_add:
+        st_conflict = _check_studio_domain_conflict(h)
+        if st_conflict:
+            return False, f"Domain '{h}' is already bound to {st_conflict}. Remove it there first to avoid conflict."
+
     bindings = get_domain_bindings()
     by_host = {b["host"]: b for b in bindings}
     for h in hosts_to_add:
         by_host[h] = {
             "host": h,
             "project": clean_proj,
+            "doc_root": clean_doc,
             "kind": kind,
+            "registrar": clean_reg,
+            "verify_token": generate_verify_token(h),
             "enabled": True,
         }
     _save_domain_bindings(list(by_host.values()))
     proj_label = f"public_html/{clean_proj}" if clean_proj else "public_html/"
-    return True, f"Mapped {', '.join(hosts_to_add)} → {proj_label}."
+    if clean_doc:
+        proj_label += f"/{clean_doc}"
+    reg_lbl = DOMAIN_REGISTRARS[clean_reg]["label"]
+    return True, f"Mapped {', '.join(hosts_to_add)} ({reg_lbl}) → {proj_label}."
+
+
+def update_domain_binding_root(host: str, project_rel: str, doc_root: str = "") -> tuple[bool, str]:
+    norm = _normalize_hostname(host)
+    ok_p, target_dir, clean_proj = _resolve_pub_path(project_rel)
+    if not ok_p or not target_dir.is_dir():
+        return False, "Select a valid target project folder inside public_html."
+    clean_doc = _safe_doc_root(doc_root)
+    if clean_doc:
+        doc_dir = (target_dir / clean_doc).resolve()
+        if not _is_within_dir(doc_dir, target_dir) or not doc_dir.is_dir():
+            return False, f"Document root subfolder '{clean_doc}' does not exist inside public_html/{clean_proj}."
+
+    bindings = get_domain_bindings()
+    updated = False
+    for b in bindings:
+        if b["host"] == norm:
+            b["project"] = clean_proj
+            b["doc_root"] = clean_doc
+            updated = True
+            break
+    if not updated:
+        return False, f"Domain mapping '{norm}' not found."
+    _save_domain_bindings(bindings)
+    lbl = f"public_html/{clean_proj}" if clean_proj else "public_html/"
+    if clean_doc:
+        lbl += f"/{clean_doc}"
+    return True, f"Changed document root for '{norm}' → {lbl}."
 
 
 def toggle_domain_binding(host: str) -> tuple[bool, str]:
@@ -449,20 +527,84 @@ def delete_domain_binding(host: str) -> tuple[bool, str]:
     return True, f"Removed domain mapping '{norm}'."
 
 
-def match_domain_binding(req_headers: dict[str, str] | None) -> dict[str, Any] | None:
-    if not req_headers:
+_DEMO_PUB_SEED_CHECKED = False
+
+
+def ensure_demo_public_html_project() -> None:
+    """Register the default live verification demo project config & preview subdomain once."""
+    global _DEMO_PUB_SEED_CHECKED
+    if _DEMO_PUB_SEED_CHECKED:
+        return
+    _DEMO_PUB_SEED_CHECKED = True
+    try:
+        pub = get_public_html_dir()
+        demo_dir = (pub / "demo-live-suite").resolve()
+        if not (demo_dir.is_dir() and (demo_dir / "app.py").is_file()):
+            return
+        from ws_compat.public_html_runtime import get_project_config, save_project_config
+        cfg = get_project_config("demo-live-suite")
+        if cfg.get("stack", "auto") == "auto":
+            save_project_config("demo-live-suite", {"stack": "python", "entry_file": "app.py"})
+
+        bindings = get_domain_bindings()
+        if not any(b.get("host") == "demo.workshop.local" for b in bindings):
+            if not _check_studio_domain_conflict("demo.workshop.local"):
+                add_domain_binding(
+                    "demo-live-suite",
+                    bind_type="subdomain",
+                    subdomain_prefix="demo",
+                    base_domain="workshop.local",
+                    registrar="custom",
+                    doc_root="",
+                )
+    except Exception:
+        pass
+
+
+def match_domain_binding(
+    req_headers: dict[str, str] | None,
+    query: dict[str, str] | None = None,
+) -> dict[str, Any] | None:
+    ensure_demo_public_html_project()
+    q = query or {}
+    override_host = _normalize_hostname(str(q.get("ws_pub_host") or q.get("ws_domain") or ""))
+    header_host = ""
+    if req_headers:
+        raw_host = req_headers.get("x-forwarded-host") or req_headers.get("host") or ""
+        if "," in raw_host:
+            raw_host = raw_host.split(",", 1)[0]
+        header_host = _normalize_hostname(raw_host)
+
+    candidates = [c for c in (override_host, header_host) if c]
+    if not candidates:
         return None
-    raw_host = req_headers.get("x-forwarded-host") or req_headers.get("host") or ""
-    if "," in raw_host:
-        raw_host = raw_host.split(",", 1)[0]
-    req_host = _normalize_hostname(raw_host)
-    if not req_host:
-        return None
-    for b in get_domain_bindings():
-        if b.get("enabled") and b["host"] == req_host:
-            proj = b.get("project", "")
-            if not proj or public_html_path_exists(proj) or proj == "":
-                return b
+
+    bindings = get_domain_bindings()
+    for cand in candidates:
+        for b in bindings:
+            if b.get("enabled") and b["host"] == cand:
+                proj = b.get("project", "")
+                if not proj or public_html_path_exists(proj) or proj == "":
+                    out = dict(b)
+                    out["exact"] = True
+                    return out
+
+        # Wildcard <folder>.workshop.local or <folder>.localhost preview subdomain for public_html
+        for suffix in (".workshop.local", ".localhost"):
+            if cand.endswith(suffix) and len(cand) > len(suffix):
+                sub_part = cand[:-len(suffix)]
+                if sub_part and "/" not in sub_part and public_html_path_exists(sub_part):
+                    ok_p, t_dir, clean_p = _resolve_pub_path(sub_part)
+                    if ok_p and t_dir.is_dir():
+                        return {
+                            "host": cand,
+                            "project": clean_p,
+                            "doc_root": "",
+                            "kind": "subdomain",
+                            "registrar": "custom",
+                            "enabled": True,
+                            "exact": False,
+                        }
     return None
 
 
@@ -630,6 +772,180 @@ def create_file(rel_dir: str, file_name: str, content: str = "", template: str =
     target.write_text(body_text, encoding="utf-8")
     rel_created = f"{clean_dir}/{fname}" if clean_dir else fname
     return True, f"Created file 'public_html/{rel_created}'."
+
+
+def create_project_in_folder(
+    cur_dir: str,
+    folder_name: str,
+    stack: str = "html5",
+    domain_raw: str = "",
+    bind_type: str = "domain",
+    registrar: str = "custom",
+    doc_root: str = "",
+    auto_start: bool = False,
+    set_primary_root: bool = False,
+    auto_db: bool = True,
+    db_engine: str = "sqlite",
+    db_filename: str = "app.db",
+    initial_table: str = "app_items",
+    ext_host: str = "127.0.0.1",
+    ext_port: str = "",
+    ext_db_name: str = "",
+    ext_user: str = "",
+    ext_password: str = "",
+) -> tuple[bool, str]:
+    """Create a complete runnable multi-stack project inside its own isolated public_html subfolder."""
+    clean_rel = str(folder_name or "").replace("\\", "/").strip().strip("/")
+    if not clean_rel or ".." in clean_rel.split("/") or "\x00" in clean_rel:
+        return False, "Enter a valid folder path (e.g. shop-frontend or clients/shop)."
+    rel_full = f"{cur_dir}/{clean_rel}" if cur_dir else clean_rel
+    ok_p, proj_dir, proj_rel = _resolve_pub_path(rel_full)
+    if not ok_p:
+        return False, "Project folder path cannot leave public_html."
+    if proj_dir.exists() and any(proj_dir.iterdir()):
+        return False, f"Folder 'public_html/{proj_rel}' already exists and is not empty."
+
+    proj_dir.mkdir(parents=True, exist_ok=True)
+    proj_slug = re.sub(r"[^a-z0-9_-]", "-", Path(proj_rel).name.lower()).strip("-") or "project"
+    proj_title = proj_slug.replace("-", " ").title()
+    stack_key = str(stack or "html5").strip().lower()
+
+    if stack_key == "laravel":
+        from ws_compat.framework_bridge import _write_laravel_starter
+        _write_laravel_starter(proj_dir, proj_slug, proj_title)
+        if not doc_root:
+            doc_root = ""
+    elif stack_key == "react":
+        from ws_compat.framework_bridge import _write_react_starter
+        _write_react_starter(proj_dir, proj_slug, proj_title)
+        if not doc_root:
+            doc_root = "dist"
+    elif stack_key in ("nodejs", "node"):
+        stack_key = "nodejs"
+        from ws_compat.framework_bridge import _write_nodejs_starter
+        _write_nodejs_starter(proj_dir, proj_slug, proj_title)
+    elif stack_key == "python":
+        (proj_dir / ".env").write_text(f'APP_NAME="{proj_title}"\nAPP_ENV=production\n', encoding="utf-8")
+        (proj_dir / "app.py").write_text(
+            f'''"""Workshop public_html Python Project: {proj_title}"""
+
+def handle_request(ctx):
+    env_map = ctx.get("env") or {{}}
+    db_ready = bool(env_map.get("APP_DB_PATH") or env_map.get("DATABASE_URL"))
+    db_engine = env_map.get("DB_CONNECTION", "none")
+    if ctx["subpath"] == "/api/info":
+        return 200, "application/json; charset=utf-8", {{
+            "ok": True,
+            "project": {proj_title!r},
+            "folder": {proj_rel!r},
+            "method": ctx["method"],
+            "database_configured": db_ready,
+            "db_connection": db_engine,
+        }}
+    return 200, "text/html; charset=utf-8", f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>{esc_html(proj_title)}</title></head>
+<body style="font-family:system-ui,sans-serif;max-width:780px;margin:48px auto;padding:0 20px;">
+  <h1>{esc_html(proj_title)} (public_html Python Runtime)</h1>
+  <p>Folder: <code>public_html/{esc_html(proj_rel)}</code> · Subpath: <code>{{ctx['subpath']}}</code> · Project DB: <strong>{{db_engine.upper() if db_ready else 'Not configured'}}</strong></p>
+  <p><a href="./api/info">Check JSON Info</a> · <a href="/ws-admin/database?tab=projects">Manage Project DB</a> · <a href="/ws-admin/public-html">File Manager</a></p>
+</body></html>"""
+''',
+            encoding="utf-8",
+        )
+    elif stack_key == "php":
+        (proj_dir / ".htaccess").write_text("DirectoryIndex index.php index.html\nOptions +Indexes\n", encoding="utf-8")
+        (proj_dir / "index.php").write_text(
+            FILE_TEMPLATES["php"].replace("Workshop PHP App", proj_title),
+            encoding="utf-8",
+        )
+    else:
+        stack_key = "html5"
+        (proj_dir / "index.html").write_text(
+            f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{esc_html(proj_title)}</title>
+  <style>
+    body {{ font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 48px 24px; background: #f8fafc; color: #0f172a; }}
+    .card {{ max-width: 720px; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 32px; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>{esc_html(proj_title)}</h1>
+    <p>Isolated HTML5/CSS/JS project hosted in <code>public_html/{esc_html(proj_rel)}</code>.</p>
+  </div>
+</body>
+</html>
+""",
+            encoding="utf-8",
+        )
+
+    from ws_compat.public_html_runtime import save_project_config, start_project_service
+    save_project_config(proj_rel, {"stack": "nodejs-spa" if stack_key == "react" else ("static" if stack_key == "html5" else stack_key)})
+
+    extra_notes: list[str] = []
+    if auto_db and db_engine != "none":
+        try:
+            from ws_includes.project_db import create_project_database
+            ok_db, msg_db, _ = create_project_database(
+                f"pub:{proj_rel}",
+                db_engine=db_engine or "sqlite",
+                db_filename=db_filename or "app.db",
+                initial_table=initial_table or "app_items",
+                ext_host=ext_host or "127.0.0.1",
+                ext_port=ext_port or "",
+                ext_db_name=ext_db_name or "",
+                ext_user=ext_user or "",
+                ext_password=ext_password or "",
+            )
+            extra_notes.append(msg_db if ok_db else f"DB note: {msg_db}")
+        except Exception:
+            pass
+
+    if auto_start and stack_key == "nodejs" and shutil.which("node") and (proj_dir / "server.js").is_file():
+        ok_s, msg_s = start_project_service(proj_rel, "node server.js", ensure_db=False)
+        if ok_s:
+            extra_notes.append(msg_s)
+
+    dom_clean = _normalize_hostname(domain_raw)
+    if dom_clean:
+        if bind_type == "subdomain" and "." in dom_clean:
+            sub_p, base_p = dom_clean.split(".", 1)
+            ok_d, msg_d = add_domain_binding(
+                proj_rel,
+                bind_type="subdomain",
+                subdomain_prefix=sub_p,
+                base_domain=base_p,
+                registrar=registrar,
+                doc_root=doc_root,
+            )
+        else:
+            ok_d, msg_d = add_domain_binding(
+                proj_rel,
+                bind_type="domain",
+                custom_domain=dom_clean,
+                registrar=registrar,
+                doc_root=doc_root,
+            )
+        extra_notes.append(msg_d if ok_d else f"Domain note: {msg_d}")
+
+    if set_primary_root:
+        cfg = get_public_html_settings()
+        cfg["serving_mode"] = "project_root"
+        cfg["mount_prefix"] = "/"
+        cfg["default_project"] = proj_rel
+        update_option("ws_public_html_settings", cfg)
+        st_cfg = get_option("ws_studio_routing", {})
+        if isinstance(st_cfg, dict) and st_cfg.get("homepage_action", "none") != "none":
+            st_cfg["homepage_action"] = "none"
+            update_option("ws_studio_routing", st_cfg)
+        extra_notes.append("Mounted on main domain root (/).")
+
+    tail = (" " + " · ".join(extra_notes)) if extra_notes else ""
+    return True, f"Created {stack_key.upper()} project inside 'public_html/{proj_rel}'.{tail}"
 
 
 def read_file_content(rel_path: str) -> tuple[bool, str, str]:
@@ -1138,15 +1454,24 @@ def serve_public_html_request(
     raw_request_path: str = "/public_html",
     base_subdir: str = "",
     current_user: dict[str, Any] | None = None,
+    doc_root: str = "",
 ) -> tuple[int, str, bytes | str, dict[str, str]]:
     """Serve static assets, index files, PHP scripts, SPAs, or directory listings from public_html."""
     pub = get_public_html_dir()
     cfg = get_public_html_settings()
 
     ok_b, clean_base = _clean_rel_path(base_subdir)
-    serve_root = (pub / clean_base).resolve() if (ok_b and clean_base) else pub
-    if not _is_within_dir(serve_root, pub) or not serve_root.is_dir():
+    proj_root = (pub / clean_base).resolve() if (ok_b and clean_base) else pub
+    if not _is_within_dir(proj_root, pub) or not proj_root.is_dir():
         return 404, "text/html; charset=utf-8", "<h1>404 Not Found</h1><p>Configured public_html project folder does not exist.</p>", {}
+
+    clean_doc = _safe_doc_root(doc_root)
+    if clean_doc:
+        static_serve_root = (proj_root / clean_doc).resolve()
+        if not _is_within_dir(static_serve_root, proj_root) or not static_serve_root.is_dir():
+            static_serve_root = proj_root
+    else:
+        static_serve_root = proj_root
 
     ok_rel, clean_rel = _clean_rel_path(subpath)
     if not ok_rel:
@@ -1169,20 +1494,41 @@ def serve_public_html_request(
     if clean_base:
         proj_subpath = "/" + clean_rel if clean_rel else "/"
         rt_res = dispatch_project_folder_runtime(
-            serve_root, clean_base, proj_subpath, method, query, form, req_headers, current_user=current_user
+            proj_root,
+            clean_base,
+            proj_subpath,
+            method,
+            query,
+            form,
+            req_headers,
+            current_user=current_user,
+            doc_root=clean_doc,
         )
         if rt_res is not None:
             return rt_res
     elif clean_rel:
-        first_seg, _, rest_seg = clean_rel.partition("/")
-        cand_proj = (serve_root / first_seg).resolve()
-        if _is_within_dir(cand_proj, serve_root) and cand_proj.is_dir():
-            rt_res = dispatch_project_folder_runtime(
-                cand_proj, first_seg, "/" + rest_seg if rest_seg else "/", method, query, form, req_headers, current_user=current_user
-            )
-            if rt_res is not None:
-                return rt_res
+        # Walk from longest prefix directory down to 1 segment so nested project folders (e.g. clients/shop) run cleanly
+        seg_parts = clean_rel.split("/")
+        for cut in range(len(seg_parts), 0, -1):
+            cand_rel = "/".join(seg_parts[:cut])
+            cand_proj = (proj_root / cand_rel).resolve()
+            if _is_within_dir(cand_proj, proj_root) and cand_proj.is_dir():
+                rest_seg = "/".join(seg_parts[cut:])
+                rt_res = dispatch_project_folder_runtime(
+                    cand_proj,
+                    cand_rel,
+                    "/" + rest_seg if rest_seg else "/",
+                    method,
+                    query,
+                    form,
+                    req_headers,
+                    current_user=current_user,
+                    doc_root=clean_doc,
+                )
+                if rt_res is not None:
+                    return rt_res
 
+    serve_root = static_serve_root
     target = (serve_root / clean_rel).resolve() if clean_rel else serve_root
     if not _is_within_dir(target, serve_root):
         return 403, "text/plain; charset=utf-8", "Forbidden", {}
@@ -1270,7 +1616,7 @@ def _serve_file_object(
         return poly_res
 
     ctype = _guess_mime(target)
-    cache_hdr = "no-cache" if ext in (".html", ".htm", ".php") else "public, max-age=3600"
+    cache_hdr = "no-cache" if ext in (".html", ".htm", ".php") else "public, max-age=86400, stale-while-revalidate=604800"
     return 200, ctype, target.read_bytes(), {"Cache-Control": cache_hdr}
 
 
@@ -1304,6 +1650,7 @@ def _render_file_editor_view(
             user,
             notice,
             error or err_or_clean,
+            active_submenu="files",
         )
 
     cfg = get_public_html_settings()
@@ -1365,7 +1712,7 @@ def _render_file_editor_view(
       }})();
     </script>
     """
-    return render_admin_shell(f"Edit {Path(rel_file).name}", "public-html", body, user, notice, error)
+    return render_admin_shell(f"Edit {Path(rel_file).name}", "public-html", body, user, notice, error, active_submenu="files")
 
 
 def _render_settings_view(
@@ -1402,33 +1749,43 @@ def _render_settings_view(
     binding_rows = ""
     for b in bindings:
         proj_lbl = f"public_html/{b['project']}" if b["project"] else "public_html/"
-        kind_badge = (
-            '<span style="background:#e0f2fe;color:#0369a1;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;">Subdomain</span>'
-            if b["kind"] == "subdomain"
-            else '<span style="background:#ede9fe;color:#6d28d9;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;">Custom Domain</span>'
+        doc_lbl = f"/{b['doc_root']}" if b.get("doc_root") else ""
+        reg_lbl = DOMAIN_REGISTRARS.get(b.get("registrar", "custom"), DOMAIN_REGISTRARS["custom"])["label"]
+        guide = generate_dns_setup_guide(b["host"], b.get("registrar", "custom"), b.get("verify_token", ""))
+        dns_rows_html = "".join(
+            f'<tr><td class="mono">{esc_html(dr["type"])}</td><td class="mono">{esc_html(dr["host"])}</td><td class="mono" style="word-break:break-all;">{esc_html(dr["value"])}</td><td class="mono">{esc_html(dr["ttl"])}</td></tr>'
+            for dr in guide["records"]
         )
-        status_badge = (
-            '<span style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;">Active</span>'
-            if b["enabled"]
-            else '<span style="background:#f1f5f9;color:#475569;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;">Paused</span>'
+        per_folder_opts = '<option value="">(Root: public_html/)</option>' + "".join(
+            f'<option value="{esc_attr(f)}" {"selected" if b["project"] == f else ""}>public_html/{esc_html(f)}</option>'
+            for f in folders
         )
-        ext_href = f"{site_scheme}://{b['host']}/"
+        kind_text = "Subdomain" if b["kind"] == "subdomain" else "External Domain"
+        state_html = '<span style="color:#15803d;font-weight:600;">Active</span>' if b["enabled"] else '<span style="color:#64748b;font-weight:600;">Paused</span>'
+        ext_href = f"/?ws_pub_host={quote(b['host'])}"
         preview_href = f"/public_html/{'/'.join(quote(p) for p in b['project'].split('/'))}/" if b["project"] else "/public_html/"
         toggle_lbl = "Pause" if b["enabled"] else "Enable"
         binding_rows += f"""
         <tr>
           <td>
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <strong class="mono" style="font-size:13.5px;">{esc_html(b['host'])}</strong>
-              {kind_badge}
-            </div>
+            <div><strong class="mono" style="font-size:13.5px;">{esc_html(b['host'])}</strong></div>
+            <div class="ws-muted" style="font-size:12px;">{esc_html(kind_text)} · {esc_html(reg_lbl)} · {state_html}</div>
           </td>
-          <td class="mono" style="font-size:12.5px;">{esc_html(proj_lbl)}</td>
-          <td>{status_badge}</td>
           <td>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-              <a href="{esc_url(ext_href)}" target="_blank" class="ws-btn ws-btn-sm ws-btn-dark">Open Domain ↗</a>
-              <a href="{esc_url(preview_href)}" target="_blank" class="ws-btn ws-btn-sm">Preview ↗</a>
+            <form method="post" action="/ws-admin/public-html?tab=settings" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0;">
+              <input type="hidden" name="action" value="update_domain_root" />
+              <input type="hidden" name="bind_host" value="{esc_attr(b['host'])}" />
+              <select name="target_project" class="ws-select mono" style="width:auto;min-width:155px;padding:4px 8px;font-size:12px;">{per_folder_opts}</select>
+              <input type="text" name="doc_root" value="{esc_attr(b.get('doc_root', ''))}" class="ws-input mono" style="width:90px;padding:4px 8px;font-size:12px;" placeholder="/ (root)" title="Document root subfolder (e.g. public, dist, build)" />
+              <button type="submit" class="ws-btn ws-btn-sm">Update Root</button>
+            </form>
+            <div class="ws-muted mono" style="font-size:11.5px;margin-top:4px;">{esc_html(proj_lbl + doc_lbl)}</div>
+          </td>
+          <td>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px;">
+              <a href="{esc_url(ext_href)}" target="_blank" class="ws-btn ws-btn-sm ws-btn-dark">Preview Domain ↗</a>
+              <a href="{esc_url(preview_href)}" target="_blank" class="ws-btn ws-btn-sm">Folder ↗</a>
+              <a href="/ws-admin/public-html?tab=settings&verify_dns={esc_attr(b['host'])}" class="ws-btn ws-btn-sm">Verify DNS</a>
               <form method="post" action="/ws-admin/public-html?tab=settings" style="display:inline;margin:0;">
                 <input type="hidden" name="action" value="toggle_domain_binding" />
                 <input type="hidden" name="bind_host" value="{esc_attr(b['host'])}" />
@@ -1440,18 +1797,33 @@ def _render_settings_view(
                 <button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">Remove</button>
               </form>
             </div>
+            <details style="font-size:12px;">
+              <summary style="cursor:pointer;color:#0369a1;font-weight:600;">DNS Setup Instructions ({esc_html(reg_lbl)})</summary>
+              <div style="margin-top:8px;padding:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
+                <p class="ws-muted" style="margin:0 0 8px;font-size:12px;">{esc_html(guide['tip'])}</p>
+                <table class="ws-table" style="font-size:11.5px;">
+                  <thead><tr><th>Type</th><th>Host</th><th>Value</th><th>TTL</th></tr></thead>
+                  <tbody>{dns_rows_html}</tbody>
+                </table>
+              </div>
+            </details>
           </td>
         </tr>
         """
 
     if not binding_rows:
-        binding_rows = '<tr><td colspan="4" class="ws-muted" style="text-align:center;padding:24px;">No subdomain or custom domain assigned to any project yet. Use the form above to map a project folder to a subdomain or domain.</td></tr>'
+        binding_rows = '<tr><td colspan="3" class="ws-muted" style="text-align:center;padding:24px;">No subdomain or external domain assigned to any project yet. Use the form above to connect a domain from Cloudflare, Namecheap, GoDaddy, Hostinger, or any DNS registrar.</td></tr>'
+
+    reg_opts = "".join(
+        f'<option value="{esc_attr(rk)}">{esc_html(rv["label"])}</option>'
+        for rk, rv in DOMAIN_REGISTRARS.items()
+    )
 
     body = f"""
     <div class="ws-page-header">
       <div>
         <h1 class="ws-page-title">Public html — Domain, Subdomain &amp; Web Server Settings</h1>
-        <p class="ws-muted" style="margin:4px 0 0;">Assign dedicated subdomains or custom domains to individual <code class="mono">public_html</code> projects and configure global cPanel document root behavior.</p>
+        <p class="ws-muted" style="margin:4px 0 0;">Connect external domains from any registrar or create subdomains, change any domain&apos;s project folder or document root subfolder anytime, and configure main domain `/` routing.</p>
       </div>
       <div style="display:flex;gap:8px;">
         <a href="/" target="_blank" class="ws-btn ws-btn-dark">Visit Main Domain ↗</a>
@@ -1465,24 +1837,37 @@ def _render_settings_view(
       <a href="/ws-admin/public-html?tab=runtime" class="ws-tab">Backend &amp; Runtimes</a>
     </div>
 
-    <!-- Per-Project Subdomain & Custom Domain Assignment -->
+    <!-- Per-Project Subdomain & External Domain Assignment -->
     <div class="ws-card" style="margin-bottom:22px;">
-      <h3 class="ws-card-title">Project Subdomain &amp; Custom Domain Selection</h3>
+      <h3 class="ws-card-title">External Domain Company Setup, Subdomains &amp; Document Root</h3>
       <form method="post" action="/ws-admin/public-html?tab=settings" style="margin-bottom:20px;">
         <input type="hidden" name="action" value="add_domain_binding" />
         <div class="ws-grid-2" style="margin-bottom:14px;">
           <div class="ws-field" style="margin-bottom:0;">
-            <label class="ws-label" for="bind_project">Select Project inside public_html</label>
+            <label class="ws-label" for="bind_project">Select Project Folder inside public_html</label>
             <select id="bind_project" name="bind_project" class="ws-select mono">
               {bind_folder_opts}
             </select>
           </div>
           <div class="ws-field" style="margin-bottom:0;">
+            <label class="ws-label" for="bind_registrar">Domain Company / DNS Provider</label>
+            <select id="bind_registrar" name="registrar" class="ws-select">
+              {reg_opts}
+            </select>
+          </div>
+        </div>
+
+        <div class="ws-grid-2" style="margin-bottom:14px;">
+          <div class="ws-field" style="margin-bottom:0;">
             <label class="ws-label" for="bind_type">Domain / Subdomain Type</label>
             <select id="bind_type" name="bind_type" class="ws-select" onchange="wsToggleBindFields()">
               <option value="subdomain">Subdomain (e.g. app.{esc_attr(default_base_domain)})</option>
-              <option value="domain">Custom / Addon Domain (e.g. myproject.com)</option>
+              <option value="domain">External / Addon Domain (e.g. myproject.com)</option>
             </select>
+          </div>
+          <div class="ws-field" style="margin-bottom:0;">
+            <label class="ws-label" for="bind_doc_root">Document Root Subfolder inside Project (optional)</label>
+            <input id="bind_doc_root" type="text" name="doc_root" class="ws-input mono" placeholder="blank = folder root, or public, dist, build" />
           </div>
         </div>
 
@@ -1500,7 +1885,7 @@ def _render_settings_view(
         <div id="ws_bind_domain_box" style="display:none;margin-bottom:14px;">
           <div class="ws-grid-2" style="align-items:end;">
             <div class="ws-field" style="margin-bottom:0;">
-              <label class="ws-label" for="custom_domain">Custom Domain Name</label>
+              <label class="ws-label" for="custom_domain">External Domain Name</label>
               <input id="custom_domain" type="text" name="custom_domain" class="ws-input mono" placeholder="mysoftware.com" oninput="wsUpdateHostPreview()" />
             </div>
             <label style="display:flex;align-items:center;gap:8px;padding-bottom:9px;font-size:13.5px;cursor:pointer;">
@@ -1511,7 +1896,7 @@ def _render_settings_view(
 
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding-top:6px;">
           <div class="ws-muted">Live Host Preview: <code id="ws_host_preview" class="mono" style="background:#f1f5f9;padding:3px 8px;border-radius:4px;color:#0f172a;font-weight:600;">subdomain.{esc_html(default_base_domain)}</code></div>
-          <button type="submit" class="ws-btn ws-btn-primary">Assign Subdomain / Domain</button>
+          <button type="submit" class="ws-btn ws-btn-primary">Connect Subdomain / External Domain</button>
         </div>
       </form>
 
@@ -1519,10 +1904,9 @@ def _render_settings_view(
         <table class="ws-table">
           <thead>
             <tr>
-              <th>Assigned Hostname</th>
-              <th>Document Root</th>
-              <th>Status</th>
-              <th>Actions</th>
+              <th>Assigned Hostname &amp; Registrar</th>
+              <th>Project Folder &amp; Document Root (Changeable)</th>
+              <th>DNS Guide &amp; Actions</th>
             </tr>
           </thead>
           <tbody>{binding_rows}</tbody>
@@ -1646,7 +2030,7 @@ def _render_settings_view(
       }}
     </script>
     """
-    return render_admin_shell("Public html Settings", "public-html", body, user, notice, error)
+    return render_admin_shell("Public html Settings", "public-html", body, user, notice, error, active_submenu="settings")
 
 
 def _render_runtime_view(
@@ -1842,14 +2226,60 @@ def _render_runtime_view(
             </form>
 
             <div style="padding-top:12px;border-top:1px solid var(--ws-border);margin-bottom:14px;">
-              <div class="ws-label">Database, BaaS &amp; Connected Platform Technologies</div>
+              <div class="ws-label">Project Database Controls (SQLite / External MySQL &amp; PostgreSQL / BaaS)</div>
+              {''.join([
+                  '<div style="margin-bottom:10px;display:grid;gap:6px;">' + ''.join(
+                      f'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;flex-wrap:wrap;">'
+                      f'<span class="mono" style="font-size:12.5px;">{esc_html(pdb["db_name"])} <span class="ws-muted">({esc_html(pdb["engine"].upper())}, {pdb["table_count"] if pdb["browsable"] else "External"} {"tables" if pdb["browsable"] else ""})</span></span>'
+                      f'<div style="display:flex;gap:6px;flex-wrap:wrap;">'
+                      + (
+                          f'<a href="/ws-admin/database?tab=projects&proj_db={quote(pdb["db_id"])}" class="ws-btn ws-btn-sm ws-btn-primary">Open Tables &amp; SQL ↗</a>'
+                          f'<a href="/ws-admin/database?tab=projects&export_proj_db={quote(pdb["db_id"])}" class="ws-btn ws-btn-sm">Export .SQL</a>'
+                          f'<form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="display:inline;margin:0;">'
+                          f'<input type="hidden" name="action" value="delete_project_db" />'
+                          f'<input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />'
+                          f'<input type="hidden" name="proj_db" value="{esc_attr(pdb["db_id"])}" />'
+                          f'<button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">Delete</button>'
+                          f'</form>'
+                          if pdb["browsable"] else ''
+                      )
+                      + '</div></div>'
+                      for pdb in __import__("ws_includes.project_db", fromlist=["list_project_databases"]).list_project_databases(project_key_filter=f"pub:{active_proj}")
+                  ) + '</div>'
+              ])}
+              <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="margin-bottom:10px;padding:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
+                <input type="hidden" name="action" value="provision_project_db" />
+                <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <select id="ws_pub_rt_db_eng" name="db_engine" class="ws-select" style="width:auto;min-width:155px;padding:5px 8px;font-size:12px;" onchange="wsTogglePubRtDb()">
+                    <option value="sqlite">Local SQLite (app.db)</option>
+                    <option value="mysql">External MySQL</option>
+                    <option value="postgresql">External PostgreSQL</option>
+                    <option value="mariadb">External MariaDB</option>
+                  </select>
+                  <input id="ws_pub_rt_db_file" type="text" name="db_filename" value="app.db" class="ws-input mono" style="width:130px;padding:5px 8px;font-size:12px;" placeholder="app.db" title="SQLite filename" />
+                  <input id="ws_pub_rt_tbl" type="text" name="initial_table" value="app_items" class="ws-input mono" style="width:130px;padding:5px 8px;font-size:12px;" placeholder="starter table" title="Optional starter table" />
+                  <button type="submit" class="ws-btn ws-btn-dark ws-btn-sm">+ Create &amp; Wire DB</button>
+                </div>
+                <div id="ws_pub_rt_db_ext" style="display:none;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px;margin-top:8px;">
+                  <input type="text" name="ext_host" value="127.0.0.1" class="ws-input mono" style="padding:5px 8px;font-size:12px;" placeholder="Host" />
+                  <input type="text" name="ext_port" class="ws-input mono" style="padding:5px 8px;font-size:12px;" placeholder="Port" />
+                  <input type="text" name="ext_db_name" class="ws-input mono" style="padding:5px 8px;font-size:12px;" placeholder="Database Name" />
+                  <input type="text" name="ext_user" class="ws-input mono" style="padding:5px 8px;font-size:12px;" placeholder="Username" />
+                  <input type="password" name="ext_password" class="ws-input mono" style="padding:5px 8px;font-size:12px;" placeholder="Password" />
+                </div>
+                <script>
+                  function wsTogglePubRtDb() {{
+                    var v = document.getElementById('ws_pub_rt_db_eng').value;
+                    var isSql = (v === 'sqlite');
+                    document.getElementById('ws_pub_rt_db_file').style.display = isSql ? 'inline-block' : 'none';
+                    document.getElementById('ws_pub_rt_tbl').style.display = isSql ? 'inline-block' : 'none';
+                    document.getElementById('ws_pub_rt_db_ext').style.display = isSql ? 'none' : 'grid';
+                  }}
+                </script>
+              </form>
               <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-                <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="margin:0;">
-                  <input type="hidden" name="action" value="provision_project_db" />
-                  <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
-                  <button type="submit" class="ws-btn ws-btn-dark ws-btn-sm">{"✓ Wire SQLite app.db" if det["has_db"] else "+ Provision SQLite DB (app.db)"}</button>
-                </form>
-                <a href="/ws-admin/database" class="ws-btn ws-btn-sm">SQL Database Manager</a>
+                <a href="/ws-admin/database?tab=projects&target={quote('pub:' + active_proj)}" class="ws-btn ws-btn-sm">Project DB Studio ↗</a>
                 <a href="/ws-admin/baas-models" class="ws-btn ws-btn-sm">BaaS Data Models</a>
                 <a href="/ws-admin/api-keys" class="ws-btn ws-btn-sm">API Keys &amp; Webhooks</a>
                 <a href="/ws-admin/cron" class="ws-btn ws-btn-sm">Cron Jobs</a>
@@ -1864,6 +2294,12 @@ def _render_runtime_view(
     else:
         proj_panel = '<div class="ws-card" style="margin-bottom:20px;"><p class="ws-muted" style="margin:0;">Create or upload a project folder in <a href="/ws-admin/public-html">File Manager</a> to configure per-project runtimes, `.env`, SQLite DB, builds, and background servers.</p></div>'
 
+    pub_dbs_by_proj: dict[str, list[dict[str, Any]]] = {}
+    for pdb in __import__("ws_includes.project_db", fromlist=["list_project_databases"]).list_project_databases(scope_filter="public_html"):
+        pkey = str(pdb.get("project_key") or "")
+        if pkey.startswith("pub:"):
+            pub_dbs_by_proj.setdefault(pkey[len("pub:"):], []).append(pdb)
+
     svc_rows = ""
     for s in services:
         if not s["start_cmd"] and not s["running"]:
@@ -1873,6 +2309,12 @@ def _render_runtime_view(
             if s["running"]
             else '<span style="background:#f1f5f9;color:#475569;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;">Stopped</span>'
         )
+        sdbs = pub_dbs_by_proj.get(s["project"], [])
+        first_sb = next((d for d in sdbs if d.get("browsable")), None)
+        if first_sb:
+            svc_db_btn = f'<a href="/ws-admin/database?tab=projects&proj_db={quote(first_sb["db_id"])}" class="ws-btn ws-btn-sm ws-btn-primary">Database ({esc_html(first_sb["db_name"])}) ↗</a>'
+        else:
+            svc_db_btn = f'<a href="/ws-admin/database?tab=projects&target={quote("pub:" + s["project"])}" class="ws-btn ws-btn-sm">+ Create DB</a>'
         svc_rows += f"""
         <tr>
           <td class="mono"><strong>{esc_html(s['project'])}</strong></td>
@@ -1880,7 +2322,10 @@ def _render_runtime_view(
           <td class="mono">{esc_html(str(s['port'] or '—'))}</td>
           <td>{st_b}</td>
           <td>
-            <a href="/ws-admin/public-html?tab=runtime&project={quote(s['project'])}" class="ws-btn ws-btn-sm">Manage</a>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <a href="/ws-admin/public-html?tab=runtime&project={quote(s['project'])}" class="ws-btn ws-btn-sm">Manage</a>
+              {svc_db_btn}
+            </div>
           </td>
         </tr>
         """
@@ -1948,7 +2393,7 @@ def _render_runtime_view(
 
     {f'<div class="ws-card"><h3 class="ws-card-title">Managed Background Services</h3><div class="ws-table-wrap"><table class="ws-table"><thead><tr><th>Project</th><th>Command</th><th>Port</th><th>Status</th><th>Action</th></tr></thead><tbody>{svc_rows}</tbody></table></div></div>' if svc_rows else ''}
     """
-    return render_admin_shell("Public html Backend & Runtimes", "public-html", body, user, notice, error)
+    return render_admin_shell("Public html Backend & Runtimes", "public-html", body, user, notice, error, active_submenu="runtime")
 
 
 def handle_public_html_admin(
@@ -1958,6 +2403,7 @@ def handle_public_html_admin(
     form: dict[str, Any],
     files: dict[str, Any],
 ) -> tuple[int, str, bytes | str, dict[str, str]]:
+    ensure_demo_public_html_project()
     notice = str(query.get("notice", ""))
     error = str(query.get("error", ""))
 
@@ -1974,6 +2420,14 @@ def handle_public_html_admin(
             )
         error = "Requested file for download was not found."
 
+    # 1b. Passive DNS Check on Settings Tab
+    if query.get("verify_dns"):
+        dns_res = check_domain_dns_status(query["verify_dns"])
+        if dns_res["ok"]:
+            notice = dns_res["message"]
+        else:
+            error = dns_res["message"]
+
     cur_dir_raw = str(form.get("current_dir") or query.get("dir") or "")
     ok_cur, _, cur_dir = _resolve_pub_path(cur_dir_raw)
     if not ok_cur:
@@ -1986,6 +2440,31 @@ def handle_public_html_admin(
         if action == "upload_project":
             auto_ex = bool(form.get("auto_extract"))
             ok, msg = upload_files_to_dir(cur_dir, files, "project_file", auto_extract_zip=auto_ex)
+            notice, error = (msg, "") if ok else ("", msg)
+        elif action == "create_project_in_folder":
+            has_db_fields = ("project_auto_db" in form) or ("project_db_engine" in form)
+            req_eng = str(form.get("project_db_engine", "sqlite"))
+            use_auto_db = (bool(form.get("project_auto_db")) and req_eng != "none") if has_db_fields else True
+            ok, msg = create_project_in_folder(
+                cur_dir,
+                str(form.get("project_folder", "")),
+                stack=str(form.get("project_stack", "html5")),
+                domain_raw=str(form.get("project_domain", "")),
+                bind_type=str(form.get("project_bind_type", "domain")),
+                registrar=str(form.get("project_registrar", "custom")),
+                doc_root=str(form.get("project_doc_root", "")),
+                auto_start=bool(form.get("auto_start")),
+                set_primary_root=bool(form.get("set_primary_root")),
+                auto_db=use_auto_db,
+                db_engine=req_eng,
+                db_filename=str(form.get("project_db_filename", "app.db")),
+                initial_table=str(form.get("project_db_table", "app_items")),
+                ext_host=str(form.get("ext_host", "127.0.0.1")),
+                ext_port=str(form.get("ext_port", "")),
+                ext_db_name=str(form.get("ext_db_name", "")),
+                ext_user=str(form.get("ext_user", "")),
+                ext_password=str(form.get("ext_password", "")),
+            )
             notice, error = (msg, "") if ok else ("", msg)
         elif action == "create_folder":
             ok, msg = create_folder(cur_dir, str(form.get("folder_name", "")))
@@ -2039,9 +2518,19 @@ def handle_public_html_admin(
                 base_domain=str(form.get("base_domain", "")),
                 custom_domain=str(form.get("custom_domain", "")),
                 include_www=bool(form.get("include_www")),
+                registrar=str(form.get("registrar", "custom")),
+                doc_root=str(form.get("doc_root", "")),
             )
             notice, error = (msg, "") if ok else ("", msg)
             return 200, "text/html; charset=utf-8", _render_settings_view(user, notice, error, preselect_project=str(form.get("bind_project", ""))), {}
+        elif action == "update_domain_root":
+            ok, msg = update_domain_binding_root(
+                str(form.get("bind_host", "")),
+                str(form.get("target_project", "")),
+                doc_root=str(form.get("doc_root", "")),
+            )
+            notice, error = (msg, "") if ok else ("", msg)
+            return 200, "text/html; charset=utf-8", _render_settings_view(user, notice, error), {}
         elif action == "toggle_domain_binding":
             ok, msg = toggle_domain_binding(str(form.get("bind_host", "")))
             notice, error = (msg, "") if ok else ("", msg)
@@ -2071,9 +2560,26 @@ def handle_public_html_admin(
             notice, error = (msg, "") if ok else ("", msg)
             return 200, "text/html; charset=utf-8", _render_runtime_view(user, notice, error, selected_project=rproj), {}
         elif action == "provision_project_db":
-            from ws_compat.public_html_runtime import provision_project_sqlite
+            from ws_includes.project_db import create_project_database
             rproj = str(form.get("runtime_project", ""))
-            ok, msg = provision_project_sqlite(rproj)
+            ok, msg, _ = create_project_database(
+                f"pub:{rproj}",
+                db_engine=str(form.get("db_engine", "sqlite")),
+                db_filename=str(form.get("db_filename", "app.db")),
+                initial_table=str(form.get("initial_table", "app_items")),
+                ext_host=str(form.get("ext_host", "127.0.0.1")),
+                ext_port=str(form.get("ext_port", "")),
+                ext_db_name=str(form.get("ext_db_name", "")),
+                ext_user=str(form.get("ext_user", "")),
+                ext_password=str(form.get("ext_password", "")),
+                test_remote=bool(form.get("test_remote")),
+            )
+            notice, error = (msg, "") if ok else ("", msg)
+            return 200, "text/html; charset=utf-8", _render_runtime_view(user, notice, error, selected_project=rproj), {}
+        elif action == "delete_project_db":
+            from ws_includes.project_db import delete_project_database
+            rproj = str(form.get("runtime_project", ""))
+            ok, msg = delete_project_database(str(form.get("proj_db", "")))
             notice, error = (msg, "") if ok else ("", msg)
             return 200, "text/html; charset=utf-8", _render_runtime_view(user, notice, error, selected_project=rproj), {}
         elif action == "run_build_task":
@@ -2150,13 +2656,27 @@ def handle_public_html_admin(
     for b in all_bindings:
         bindings_by_project.setdefault(b["project"], []).append(b)
 
+    from ws_includes.project_db import list_project_databases
+    fm_dbs_by_proj: dict[str, list[dict[str, Any]]] = {}
+    for pdb in list_project_databases(scope_filter="public_html"):
+        pkey = str(pdb.get("project_key") or "")
+        if pkey.startswith("pub:"):
+            fm_dbs_by_proj.setdefault(pkey[len("pub:"):], []).append(pdb)
+
     rows = ""
     for e in entries:
         rel_p = e["rel_path"]
         proj_bindings = bindings_by_project.get(rel_p, []) if e["is_dir"] else []
+        proj_dbs_here = fm_dbs_by_proj.get(rel_p, []) if e["is_dir"] else []
         domain_badges = "".join(
             f'<span class="mono" style="background:{"#dcfce7" if b["enabled"] else "#f1f5f9"};color:{"#166534" if b["enabled"] else "#64748b"};padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;">🌐 {esc_html(b["host"])}</span>'
             for b in proj_bindings
+        )
+        db_badges = "".join(
+            f'<a href="/ws-admin/database?tab=projects&proj_db={quote(d["db_id"])}" class="mono" style="background:#fef3c7;color:#92400e;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;text-decoration:none;">DB: {esc_html(d["db_name"])} ({d["table_count"]} tbl)</a>'
+            if d.get("browsable")
+            else f'<span class="mono" style="background:#fef3c7;color:#92400e;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;">DB: {esc_html(d["engine"].upper())}</span>'
+            for d in proj_dbs_here[:1]
         )
         name_html = (
             f'<a href="{esc_url(_admin_dir_url(rel_p))}" style="font-weight:700;color:#0f172a;text-decoration:none;">📁 {esc_html(e["name"])}/</a>'
@@ -2177,6 +2697,11 @@ def handle_public_html_admin(
         if e["is_dir"]:
             actions.append(f'<a href="{esc_url(_admin_dir_url(rel_p))}" class="ws-btn ws-btn-sm">Open</a>')
             actions.append(f'<a href="/ws-admin/public-html?tab=runtime&project={quote(rel_p)}" class="ws-btn ws-btn-sm">Runtime</a>')
+            first_browsable_pub = next((d for d in proj_dbs_here if d.get("browsable")), None)
+            if first_browsable_pub:
+                actions.append(f'<a href="/ws-admin/database?tab=projects&proj_db={quote(first_browsable_pub["db_id"])}" class="ws-btn ws-btn-sm">DB ({len(proj_dbs_here)})</a>')
+            else:
+                actions.append(f'<a href="/ws-admin/database?tab=projects&target={quote("pub:" + rel_p)}" class="ws-btn ws-btn-sm">+ DB</a>')
             actions.append(f'<a href="/ws-admin/public-html?tab=settings&bind_project={quote(rel_p)}" class="ws-btn ws-btn-sm">Domain</a>')
         if e["is_editable"]:
             actions.append(f'<a href="{esc_url(_admin_dir_url(cur_dir, f"edit={quote(rel_p)}"))}" class="ws-btn ws-btn-sm ws-btn-primary">Edit</a>')
@@ -2228,6 +2753,7 @@ def handle_public_html_admin(
               {name_html}
               {type_badge}
               {domain_badges}
+              {db_badges}
             </div>
             <div class="ws-muted mono" style="font-size:11.5px;margin-top:2px;">public_html/{esc_html(rel_p)}</div>
           </td>
@@ -2247,11 +2773,16 @@ def handle_public_html_admin(
     if not rows:
         rows = f'<tr><td colspan="5" class="ws-muted" style="text-align:center;padding:36px;">Folder <code class="mono">public_html/{esc_html(cur_dir)}</code> is empty. Use <strong>+ File</strong>, <strong>+ Folder</strong>, or <strong>Upload</strong> above to add projects, code, or ZIP archives.</td></tr>'
 
+    reg_opts_fm = "".join(
+        f'<option value="{esc_attr(rk)}">{esc_html(rv["label"])}</option>'
+        for rk, rv in DOMAIN_REGISTRARS.items()
+    )
+
     body = f"""
     <div class="ws-page-header">
       <div>
         <h1 class="ws-page-title">Public html — cPanel File Manager</h1>
-        <p class="ws-muted" style="margin:4px 0 0;">Create folders, write/edit code files, upload software or ZIP archives, set permissions, and map to your live domain URL.</p>
+        <p class="ws-muted" style="margin:4px 0 0;">Create isolated project folders, write/edit code files, launch React/Laravel/Node/Python apps inside separate folders, and map registrar domains.</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <span class="mono" style="background:#e0f2fe;color:#0369a1;padding:5px 10px;border-radius:6px;font-size:12px;font-weight:600;">{esc_html(mode_badge)}</span>
@@ -2271,13 +2802,114 @@ def handle_public_html_admin(
     <div class="ws-card" style="padding:14px 18px;margin-bottom:16px;">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="ws-btn ws-btn-primary ws-btn-sm" onclick="wsTogglePanel('panel_new_file')">+ File</button>
+          <button type="button" class="ws-btn ws-btn-primary ws-btn-sm" onclick="wsTogglePanel('panel_new_project')">+ New Project in Folder</button>
+          <button type="button" class="ws-btn ws-btn-sm" onclick="wsTogglePanel('panel_new_file')">+ File</button>
           <button type="button" class="ws-btn ws-btn-sm" onclick="wsTogglePanel('panel_new_folder')">+ Folder</button>
           <button type="button" class="ws-btn ws-btn-dark ws-btn-sm" onclick="wsTogglePanel('panel_upload')">Upload Files / ZIP</button>
+          {('<a href="/public_html/demo-live-suite/" target="_blank" class="ws-btn ws-btn-sm">Open Live Demo ↗</a>') if (get_public_html_dir() / "demo-live-suite" / "app.py").is_file() else ''}
         </div>
         <div class="ws-muted mono" style="font-size:12px;">
           {dir_count} folders · {file_count} files · {_format_size(total_bytes)}
         </div>
+      </div>
+
+      <!-- Inline Drawer: + New Project in Isolated Folder -->
+      <div id="panel_new_project" style="display:none;margin-top:14px;padding-top:14px;border-top:1px solid var(--ws-border);">
+        <form method="post" action="{esc_url(_admin_dir_url(cur_dir))}">
+          <input type="hidden" name="action" value="create_project_in_folder" />
+          <input type="hidden" name="current_dir" value="{esc_attr(cur_dir)}" />
+          <div class="ws-grid-3" style="margin-bottom:12px;">
+            <div class="ws-field" style="margin:0;">
+              <label class="ws-label">Project Folder Name (e.g. shop-api or clients/portal)</label>
+              <input type="text" name="project_folder" class="ws-input mono" placeholder="my-project" required />
+            </div>
+            <div class="ws-field" style="margin:0;">
+              <label class="ws-label">Framework / Stack</label>
+              <select name="project_stack" class="ws-select">
+                <option value="html5">HTML5 / CSS / JS Static Site</option>
+                <option value="php">PHP Application (index.php)</option>
+                <option value="laravel">Laravel MVC + Blade Bridge</option>
+                <option value="react">React 18 + Vite SPA (with dist/)</option>
+                <option value="nodejs">Node.js HTTP / API Server (server.js)</option>
+                <option value="python">Python Microservice (app.py)</option>
+              </select>
+            </div>
+            <div class="ws-field" style="margin:0;">
+              <label class="ws-label">Document Root Subfolder (optional)</label>
+              <input type="text" name="project_doc_root" class="ws-input mono" placeholder="auto, or dist / public / build" />
+            </div>
+          </div>
+          <div class="ws-grid-3" style="align-items:end;margin-bottom:12px;">
+            <div class="ws-field" style="margin:0;">
+              <label class="ws-label">Domain Company / Registrar</label>
+              <select name="project_registrar" class="ws-select">{reg_opts_fm}</select>
+            </div>
+            <div class="ws-field" style="margin:0;">
+              <label class="ws-label">Assign Domain / Subdomain (optional)</label>
+              <input type="text" name="project_domain" class="ws-input mono" placeholder="e.g. shop.mybrand.com or api.localhost" />
+            </div>
+            <div class="ws-field" style="margin:0;">
+              <label class="ws-label">Binding Mode</label>
+              <select name="project_bind_type" class="ws-select">
+                <option value="domain">External / Custom Domain</option>
+                <option value="subdomain">Subdomain</option>
+              </select>
+            </div>
+          </div>
+          <div style="padding:10px 12px;background:#f8fafc;border:1px solid var(--ws-border);border-radius:8px;margin-bottom:12px;">
+            <div style="margin-bottom:8px;">
+              <label style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:13px;">
+                <input type="checkbox" name="project_auto_db" value="1" checked /> Create &amp; wire isolated Project Database on run
+              </label>
+            </div>
+            <div class="ws-grid-3">
+              <div class="ws-field" style="margin:0;">
+                <label class="ws-label">Database Engine</label>
+                <select id="ws_pub_new_db_eng" name="project_db_engine" class="ws-select" onchange="wsTogglePubNewDb()">
+                  <option value="sqlite">SQLite (app.db)</option>
+                  <option value="mysql">External MySQL</option>
+                  <option value="postgresql">External PostgreSQL</option>
+                  <option value="mariadb">External MariaDB</option>
+                  <option value="none">No Database</option>
+                </select>
+              </div>
+              <div id="ws_pub_new_db_sql_a" class="ws-field" style="margin:0;">
+                <label class="ws-label">DB Filename</label>
+                <input type="text" name="project_db_filename" value="app.db" class="ws-input mono" placeholder="app.db" />
+              </div>
+              <div id="ws_pub_new_db_sql_b" class="ws-field" style="margin:0;">
+                <label class="ws-label">Starter Table</label>
+                <input type="text" name="project_db_table" value="app_items" class="ws-input mono" placeholder="app_items" />
+              </div>
+            </div>
+            <div id="ws_pub_new_db_ext" style="display:none;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:8px;">
+              <input type="text" name="ext_host" value="127.0.0.1" class="ws-input mono" placeholder="Host" />
+              <input type="text" name="ext_port" class="ws-input mono" placeholder="Port" />
+              <input type="text" name="ext_db_name" class="ws-input mono" placeholder="Database Name" />
+              <input type="text" name="ext_user" class="ws-input mono" placeholder="Username" />
+              <input type="password" name="ext_password" class="ws-input mono" placeholder="Password" />
+            </div>
+          </div>
+          <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+            <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px;">
+              <label style="display:flex;align-items:center;gap:6px;font-weight:600;">
+                <input type="checkbox" name="auto_start" value="1" checked /> Start Node.js server immediately
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;font-weight:600;">
+                <input type="checkbox" name="set_primary_root" value="1" /> Mount as Main Domain Root (/)
+              </label>
+            </div>
+            <button type="submit" class="ws-btn ws-btn-primary">Create &amp; Run Project in Folder</button>
+          </div>
+          <script>
+            function wsTogglePubNewDb() {{
+              var v = document.getElementById('ws_pub_new_db_eng').value;
+              document.getElementById('ws_pub_new_db_sql_a').style.display = (v === 'sqlite') ? 'block' : 'none';
+              document.getElementById('ws_pub_new_db_sql_b').style.display = (v === 'sqlite') ? 'block' : 'none';
+              document.getElementById('ws_pub_new_db_ext').style.display = (v === 'mysql' || v === 'postgresql' || v === 'mariadb') ? 'grid' : 'none';
+            }}
+          </script>
+        </form>
       </div>
 
       <!-- Inline Drawer: + New File -->
@@ -2380,7 +3012,7 @@ def handle_public_html_admin(
 
     <script>
       function wsTogglePanel(id) {{
-        ['panel_new_file', 'panel_new_folder', 'panel_upload', 'panel_item_action'].forEach(function(pid) {{
+        ['panel_new_project', 'panel_new_file', 'panel_new_folder', 'panel_upload', 'panel_item_action'].forEach(function(pid) {{
           var el = document.getElementById(pid);
           if (!el) return;
           if (pid === id) {{
@@ -2420,7 +3052,7 @@ def handle_public_html_admin(
       }}
     </script>
     """
-    return 200, "text/html; charset=utf-8", render_admin_shell("Public html", "public-html", body, user, notice, error), {}
+    return 200, "text/html; charset=utf-8", render_admin_shell("Public html", "public-html", body, user, notice, error, active_submenu="files"), {}
 
 
 def view_public_html_manager(

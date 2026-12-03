@@ -120,6 +120,11 @@ def wp_insert_post(postarr: dict[str, Any], wp_error: bool = False) -> int | WS_
             (author, now, now, content, title, excerpt, status, comment_status, slug, now, now, post_type),
         )
         do_action("save_post", new_id, postarr, False)
+        try:
+            from ws_includes.fast_cache import clear_public_page_cache
+            clear_public_page_cache()
+        except Exception:
+            pass
         return new_id
 
 
@@ -146,6 +151,11 @@ def wp_delete_post(postid: int, force_delete: bool = False) -> Optional[WS_Post]
         wsdb.execute(f"DELETE FROM {p}posts WHERE ID = ?", (postid,))
         wsdb.execute(f"DELETE FROM {p}postmeta WHERE post_id = ?", (postid,))
         do_action("deleted_post", postid)
+    try:
+        from ws_includes.fast_cache import clear_public_page_cache
+        clear_public_page_cache()
+    except Exception:
+        pass
     return post
 
 

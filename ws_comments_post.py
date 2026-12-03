@@ -61,4 +61,9 @@ def handle_comments_post(method: str, form: dict[str, Any]) -> tuple[int, str, s
         ),
     )
     do_action("comment_post", comment_id, comment_data["comment_approved"])
+    try:
+        from ws_includes.fast_cache import clear_public_page_cache
+        clear_public_page_cache()
+    except Exception:
+        pass
     return 302, "text/html", "", {"Location": f"{redirect_to}#comments"}

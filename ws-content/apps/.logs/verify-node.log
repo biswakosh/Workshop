@@ -1,0 +1,3 @@
+
+[2026-12-03 07:35:32] Starting app 'verify-node': /usr/local/bin/node server.js on 127.0.0.1:3201
+Workshop Node.js app listening on http://127.0.0.1:3201

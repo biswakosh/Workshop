@@ -19,6 +19,7 @@ from ws_comments_post import handle_comments_post
 from ws_cron import handle_cron
 from ws_includes.auth import authenticate_rest_header, get_user_by_session
 from ws_includes.db import get_option
+from ws_includes.fast_cache import get_public_page_cache, set_public_page_cache
 from ws_includes.formatting import esc_html
 from ws_includes.query import WS_Query
 from ws_includes.rest_api import handle_rest_request
@@ -29,6 +30,8 @@ from ws_mail import handle_mail
 from ws_signup import handle_signup
 from ws_trackback import handle_trackback
 from ws_xmlrpc import handle_xmlrpc
+
+STATIC_ASSET_CACHE_HEADERS = {"Cache-Control": "public, max-age=86400, stale-while-revalidate=604800"}
 
 
 def _is_https_request(req_headers: dict[str, str] | None) -> bool:
@@ -128,7 +131,7 @@ def dispatch_request(
         target = (ws_config.WS_CONTENT_DIR / rel).resolve()
         if str(target).startswith(str(ws_config.WS_CONTENT_DIR.resolve())) and target.is_file():
             ctype, _ = mimetypes.guess_type(str(target))
-            return 200, ctype or "application/octet-stream", target.read_bytes(), {"Cache-Control": "public, max-age=3600"}
+            return 200, ctype or "application/octet-stream", target.read_bytes(), STATIC_ASSET_CACHE_HEADERS
         return 404, "text/plain", b"Asset not found", {}
 
     # 1b. Admin static assets (/ws-admin/css/*, /ws-admin/js/*, /ws-admin/images/* + /wp-admin/* aliases)
@@ -147,7 +150,7 @@ def dispatch_request(
                         ctype = "text/css; charset=utf-8"
                     elif str(target).endswith(".js"):
                         ctype = "application/javascript; charset=utf-8"
-                    return 200, ctype or "application/octet-stream", target.read_bytes(), {"Cache-Control": "public, max-age=3600"}
+                    return 200, ctype or "application/octet-stream", target.read_bytes(), STATIC_ASSET_CACHE_HEADERS
                 return 404, "text/plain", b"Admin asset not found", {}
 
     # 1c. Core Includes static assets (/ws-includes/css/*, /ws-includes/js/*, /ws-includes/images/* + /wp-includes/* aliases)
@@ -166,7 +169,7 @@ def dispatch_request(
                         ctype = "text/css; charset=utf-8"
                     elif str(target).endswith(".js"):
                         ctype = "application/javascript; charset=utf-8"
-                    return 200, ctype or "application/octet-stream", target.read_bytes(), {"Cache-Control": "public, max-age=3600"}
+                    return 200, ctype or "application/octet-stream", target.read_bytes(), STATIC_ASSET_CACHE_HEADERS
                 return 404, "text/plain", b"Includes asset not found", {}
 
     # 1d. Workspace public/assets (/assets/* and /public/*)
@@ -182,14 +185,22 @@ def dispatch_request(
                 target = (ws_config.BASE_DIR / "assets" / rel_asset).resolve()
         if target.is_file() and (str(target).startswith(str(pub_root)) or str(target).startswith(str(ws_config.BASE_DIR.resolve()))):
             ctype, _ = mimetypes.guess_type(str(target))
-            return 200, ctype or "application/octet-stream", target.read_bytes(), {"Cache-Control": "public, max-age=3600"}
+            return 200, ctype or "application/octet-stream", target.read_bytes(), STATIC_ASSET_CACHE_HEADERS
         return 404, "text/plain", b"Asset not found", {}
 
     # 2. Root documentation & license static files & favicons
     if path in ("/favicon.ico", "/favicon.png"):
         fav = (ws_config.BASE_DIR / "public" / path.lstrip("/")).resolve()
         if fav.is_file():
-            return 200, "image/png" if path.endswith(".png") else "image/x-icon", fav.read_bytes(), {"Cache-Control": "public, max-age=3600"}
+            return 200, "image/png" if path.endswith(".png") else "image/x-icon", fav.read_bytes(), STATIC_ASSET_CACHE_HEADERS
+    if path.startswith("/docs/screenshots/"):
+        docs_root = (ws_config.BASE_DIR / "docs" / "screenshots").resolve()
+        rel_shot = path[len("/docs/screenshots/"):].lstrip("/")
+        target = (docs_root / rel_shot).resolve()
+        if target.is_file() and str(target).startswith(str(docs_root)):
+            ctype, _ = mimetypes.guess_type(str(target))
+            return 200, ctype or "image/jpeg", target.read_bytes(), STATIC_ASSET_CACHE_HEADERS
+        return 404, "text/plain", b"Screenshot not found", {}
     if path in ("/readme.html", "/license.txt"):
         target = (ws_config.BASE_DIR / path.lstrip("/")).resolve()
         if target.is_file():
@@ -250,7 +261,7 @@ def dispatch_request(
         if path == "/apps" or path == "/apps/":
             return 302, "text/html", "", {"Location": "/ws-admin/app-studio"}
         from ws_compat.framework_bridge import dispatch_mounted_app
-        return dispatch_mounted_app(method, path, query, form, json_body, current_user)
+        return dispatch_mounted_app(method, path, query, form, json_body, current_user, req_headers=req_headers)
 
     # 4. Workshop Root Modules (cron, opml, mail, trackback, xmlrpc, sitemap, robots)
     if path in ("/ws-cron", "/ws-cron.php", "/wp-cron.php"):
@@ -269,11 +280,22 @@ def dispatch_request(
         return handle_xmlrpc(method, query)
 
     if path in ("/sitemap.xml", "/ws-sitemap.xml", "/wp-sitemap.xml"):
-        return 200, "application/xml; charset=utf-8", _render_sitemap_xml(), {}
+        s_cache_key = f"sitemap:{path}"
+        cached_s = get_public_page_cache(s_cache_key)
+        if cached_s is not None:
+            return cached_s
+        s_body = _render_sitemap_xml()
+        set_public_page_cache(s_cache_key, 200, "application/xml; charset=utf-8", s_body, {}, ttl=300)
+        return 200, "application/xml; charset=utf-8", s_body, {}
 
     if path == "/robots.txt":
+        r_cache_key = "robots"
+        cached_r = get_public_page_cache(r_cache_key)
+        if cached_r is not None:
+            return cached_r
         site_url = str(get_option("siteurl", "http://localhost:3000")).rstrip("/")
         txt = f"User-agent: *\nDisallow: /ws-admin/\nAllow: /ws-content/uploads/\nSitemap: {site_url}/sitemap.xml\n"
+        set_public_page_cache(r_cache_key, 200, "text/plain; charset=utf-8", txt, {}, ttl=600)
         return 200, "text/plain; charset=utf-8", txt, {}
 
     # 5. Auth & Registration Root Modules (ws_activate, ws_signup, ws_login)
@@ -320,9 +342,20 @@ def dispatch_request(
 
     # 8. RSS Feed
     if path in ("/feed", "/feed/"):
-        return 200, "application/rss+xml; charset=utf-8", _render_rss_feed(), {}
+        f_cache_key = f"feed:{path}"
+        cached_f = get_public_page_cache(f_cache_key)
+        if cached_f is not None:
+            return cached_f
+        f_body = _render_rss_feed()
+        set_public_page_cache(f_cache_key, 200, "application/rss+xml; charset=utf-8", f_body, {}, ttl=300)
+        return 200, "application/rss+xml; charset=utf-8", f_body, {}
 
-    # 8b. cPanel-style public_html Document Root, Subdomain & Custom Domain Routing
+    # 8a. Unified Domain, Subdomain & Document Root Routing (Studio + Public html)
+    from ws_compat.framework_bridge import (
+        dispatch_studio_request,
+        match_studio_domain,
+        studio_homepage_redirect_or_serve,
+    )
     from ws_admin.views_public_html import (
         get_public_html_settings,
         match_domain_binding,
@@ -330,7 +363,79 @@ def dispatch_request(
         serve_public_html_request,
     )
 
-    matched_vhost = match_domain_binding(req_headers)
+    matched_studio = match_studio_domain(req_headers, query)
+    matched_vhost = match_domain_binding(req_headers, query)
+
+    # Explicit preview query overrides take top priority
+    if query.get("ws_pub_host") or query.get("ws_domain"):
+        if matched_vhost is not None:
+            return serve_public_html_request(
+                path,
+                method,
+                query,
+                form,
+                req_headers,
+                raw_request_path=path,
+                base_subdir=str(matched_vhost.get("project", "")),
+                current_user=current_user,
+                doc_root=str(matched_vhost.get("doc_root", "")),
+            )
+    if query.get("ws_app_host") or query.get("ws_sub"):
+        if matched_studio is not None:
+            return dispatch_studio_request(
+                matched_studio["slug"],
+                path,
+                method,
+                query,
+                form,
+                json_body,
+                current_user,
+                req_headers=req_headers,
+                mount_base="",
+                doc_root=str(matched_studio.get("doc_root", "")),
+            )
+
+    # Exact external domain / subdomain bindings run BEFORE global `/` homepage rules & wildcards
+    if matched_vhost is not None and matched_vhost.get("exact"):
+        return serve_public_html_request(
+            path,
+            method,
+            query,
+            form,
+            req_headers,
+            raw_request_path=path,
+            base_subdir=str(matched_vhost.get("project", "")),
+            current_user=current_user,
+            doc_root=str(matched_vhost.get("doc_root", "")),
+        )
+    if matched_studio is not None and matched_studio.get("exact"):
+        return dispatch_studio_request(
+            matched_studio["slug"],
+            path,
+            method,
+            query,
+            form,
+            json_body,
+            current_user,
+            req_headers=req_headers,
+            mount_base="",
+            doc_root=str(matched_studio.get("doc_root", "")),
+        )
+
+    # Wildcard preview subdomains (<slug>.workshop.local / <folder>.workshop.local)
+    if matched_studio is not None:
+        return dispatch_studio_request(
+            matched_studio["slug"],
+            path,
+            method,
+            query,
+            form,
+            json_body,
+            current_user,
+            req_headers=req_headers,
+            mount_base="",
+            doc_root=str(matched_studio.get("doc_root", "")),
+        )
     if matched_vhost is not None:
         return serve_public_html_request(
             path,
@@ -341,7 +446,21 @@ def dispatch_request(
             raw_request_path=path,
             base_subdir=str(matched_vhost.get("project", "")),
             current_user=current_user,
+            doc_root=str(matched_vhost.get("doc_root", "")),
         )
+
+    # 8b. Global `/` Homepage Routing & Prefix Mounts
+    homepage_studio = studio_homepage_redirect_or_serve(
+        path,
+        method,
+        query,
+        form,
+        json_body,
+        current_user,
+        req_headers=req_headers,
+    )
+    if homepage_studio is not None:
+        return homepage_studio
 
     pub_cfg = get_public_html_settings()
     pub_mode = pub_cfg.get("serving_mode", "hybrid")
@@ -373,6 +492,15 @@ def dispatch_request(
             return serve_public_html_request(path, method, query, form, req_headers, raw_request_path=path, current_user=current_user)
 
     # 9. Frontend Content Routing (ws_index -> ws_blog_header)
+    if method == "GET" and current_user is None and not query.get("preview"):
+        page_cache_key = f"page:{(req_headers.get('host') or '').lower()}:{path}:{sorted(query.items())}"
+        cached_page = get_public_page_cache(page_cache_key)
+        if cached_page is not None:
+            return cached_page
+        res = render_index(path, query, current_user)
+        if res[0] == 200:
+            set_public_page_cache(page_cache_key, res[0], res[1], res[2], res[3], ttl=60)
+        return res
     return render_index(path, query, current_user)
 
 

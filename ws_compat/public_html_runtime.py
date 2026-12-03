@@ -554,7 +554,7 @@ def _validate_start_cmd(raw_cmd: str) -> tuple[bool, list[str], str]:
     return True, parts, ""
 
 
-def start_project_service(project_rel: str, start_cmd: str = "", port: int = 0) -> tuple[bool, str]:
+def start_project_service(project_rel: str, start_cmd: str = "", port: int = 0, ensure_db: bool = True) -> tuple[bool, str]:
     cfg_rt = get_runtime_settings()
     if not cfg_rt.get("enabled_languages", {}).get("proxy_apps", True):
         return False, "Background proxy app services are disabled in Runtime Settings."
@@ -574,6 +574,16 @@ def start_project_service(project_rel: str, start_cmd: str = "", port: int = 0) 
     ok_cmd, argv, err = _validate_start_cmd(chosen_cmd)
     if not ok_cmd:
         return False, err
+
+    db_note = ""
+    if ensure_db:
+        try:
+            from ws_includes.project_db import ensure_project_has_database
+            ok_db, msg_db, _ = ensure_project_has_database(f"pub:{clean}")
+            if ok_db and "Created SQLite database" in msg_db:
+                db_note = " · Auto-created SQLite DB (app.db)"
+        except Exception:
+            pass
 
     chosen_port = port if (3100 <= port <= 3999) else _allocate_free_port(clean)
     env = dict(os.environ)
@@ -607,7 +617,7 @@ def start_project_service(project_rel: str, start_cmd: str = "", port: int = 0) 
             "pid": proc.pid,
             "stack": "proxy" if p_cfg.get("stack") == "auto" else p_cfg.get("stack", "auto"),
         })
-        return True, f"Started '{clean}' service (PID {proc.pid}) on internal port {chosen_port}."
+        return True, f"Started '{clean}' service (PID {proc.pid}) on internal port {chosen_port}.{db_note}"
     except Exception as exc:
         return False, f"Could not start app service: {exc}"
 
@@ -835,7 +845,7 @@ def _execute_python_module_or_script(
     cfg_rt: dict[str, Any],
 ) -> tuple[int, str, bytes | str, dict[str, str]]:
     # 1. Check for native Python `handle_request(ctx)` or PEP-3333 WSGI `application` / `app`
-    text_head = entry_path.read_text(encoding="utf-8", errors="ignore")[:8192]
+    text_head = entry_path.read_text(encoding="utf-8", errors="ignore")[:262144]
     if "def handle_request(" in text_head or "def application(" in text_head:
         mod_hash = hashlib.md5(f"{entry_path}:{entry_path.stat().st_mtime_ns}".encode()).hexdigest()[:12]
         mod_name = f"ws_pub_py_{mod_hash}"
@@ -1022,11 +1032,21 @@ def proxy_project_request(
     if not (3100 <= port <= 3999) or not _is_pid_running(pid):
         return None
 
-    qs = "&".join(f"{quote(str(k))}={quote(str(v))}" for k, v in query.items() if not isinstance(v, list))
+    qs_parts = []
+    for k, v in query.items():
+        if k in ("ws_pub_host", "ws_domain", "ws_app_host", "ws_sub"):
+            continue
+        if not isinstance(v, list):
+            qs_parts.append(f"{quote(str(k))}={quote(str(v))}")
+    qs = "&".join(qs_parts)
     clean_sub = "/" + subpath.lstrip("/")
     target_url = f"http://127.0.0.1:{port}{clean_sub}" + (f"?{qs}" if qs else "")
     body_bytes: bytes | None = None
-    headers_out: dict[str, str] = {}
+    headers_out: dict[str, str] = {"X-Forwarded-Proto": "http"}
+    if req_headers:
+        for hk in ("accept", "authorization", "x-forwarded-host", "host"):
+            if req_headers.get(hk):
+                headers_out[hk] = str(req_headers[hk])
     if method.upper() in ("POST", "PUT", "PATCH") and form:
         body_bytes = "&".join(f"{quote(str(k))}={quote(str(v))}" for k, v in form.items() if not isinstance(v, list)).encode("utf-8")
         headers_out["Content-Type"] = "application/x-www-form-urlencoded"
@@ -1051,6 +1071,7 @@ def dispatch_project_folder_runtime(
     form: dict[str, Any],
     req_headers: dict[str, str],
     current_user: Optional[dict[str, Any]] = None,
+    doc_root: str = "",
 ) -> tuple[int, str, bytes | str, dict[str, str]] | None:
     """
     Dispatch HTTP requests targeting a project folder inside `public_html` when a
@@ -1072,10 +1093,14 @@ def dispatch_project_folder_runtime(
     if stack == "auto":
         stack = detect_project_stack(proj_dir)["stack"]
 
+    ok_dr, clean_dr = _clean_rel(doc_root)
+    if not ok_dr or clean_dr == ".":
+        clean_dr = ""
+
     # 2. Laravel / PHP MVC Bridge
     if stack == "laravel" and enabled.get("laravel", True):
         from ws_compat.framework_bridge import _dispatch_laravel_app
-        return _dispatch_laravel_app(proj_dir, clean_proj, clean_proj.replace("-", " ").title(), method, subpath, query, form, current_user)
+        return _dispatch_laravel_app(proj_dir, clean_proj, clean_proj.replace("-", " ").title(), method, subpath, query, form, current_user, doc_root=clean_dr)
 
     # 3. Python Web App (app.py / main.py / wsgi.py) when no static asset or separate file takes precedence
     if stack == "python" and enabled.get("python", True):
@@ -1094,11 +1119,15 @@ def dispatch_project_folder_runtime(
             if _is_within(entry_path, proj_dir) and entry_path.is_file():
                 return _execute_python_module_or_script(entry_path, proj_dir, method, subpath, query, form, req_headers, cfg_rt)
 
-    # 4. Node/Vite/React compiled SPA (`dist/`, `build/`, `out/`, `public/`)
-    if stack in ("nodejs-spa", "nodejs") and not (proj_dir / "index.html").is_file():
-        for build_dir_name in ("dist", "build", "out", "public"):
+    # 4. Node/Vite/React compiled SPA (`doc_root`, `dist/`, `build/`, `out/`, `public/`)
+    if stack in ("nodejs-spa", "nodejs") and (clean_dr or not (proj_dir / "index.html").is_file()):
+        candidate_dirs = [clean_dr] if clean_dr else []
+        for d in ("dist", "build", "out", "public"):
+            if d not in candidate_dirs:
+                candidate_dirs.append(d)
+        for build_dir_name in candidate_dirs:
             bdir = (proj_dir / build_dir_name).resolve()
-            if (bdir / "index.html").is_file():
+            if _is_within(bdir, proj_dir) and (bdir / "index.html").is_file():
                 rel = subpath.lstrip("/") or "index.html"
                 cand = (bdir / rel).resolve()
                 if not _is_within(cand, bdir) or not cand.is_file():

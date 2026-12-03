@@ -3,10 +3,13 @@ Workshop CMS HTTP Server & Request Parser (`workshop/server.py`).
 Multi-threaded HTTP/1.1 server supporting multipart file uploads, cookies, forms, and JSON.
 """
 
+import gzip
+import hashlib
 import json
 import os
 import re
 import sys
+import time
 from email.parser import BytesParser
 from email.policy import default as email_policy
 from http.cookies import SimpleCookie
@@ -16,6 +19,18 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from workshop.urls import dispatch_request
 from ws_load import load_workshop
+
+COMPRESSIBLE_MIMES = (
+    "text/",
+    "application/json",
+    "application/javascript",
+    "application/x-javascript",
+    "application/xml",
+    "application/rss+xml",
+    "application/atom+xml",
+    "image/svg+xml",
+    "application/wasm",
+)
 
 
 def boot_workshop() -> None:
@@ -117,6 +132,7 @@ class WorkshopHTTPHandler(BaseHTTPRequestHandler):
                 form = {k: v[0] if len(v) == 1 else v for k, v in parsed_form.items()}
 
         req_headers = {k.lower(): v for k, v in self.headers.items()}
+        t0 = time.perf_counter()
         try:
             status, ctype_out, body_out, headers_out = dispatch_request(
                 method, path, query, form, files, json_body, cookies, req_headers
@@ -133,16 +149,49 @@ class WorkshopHTTPHandler(BaseHTTPRequestHandler):
             body_out = f"Workshop Internal Server Error: {exc}"
             headers_out = {}
 
-        body_bytes = body_out.encode("utf-8") if isinstance(body_out, str) else body_out
+        elapsed_ms = (time.perf_counter() - t0) * 1000
+        headers_out.setdefault("X-Response-Time", f"{elapsed_ms:.2f}ms")
+        headers_out.setdefault("X-Powered-By", "Workshop-Rocket-Engine")
+        headers_out.setdefault("Connection", "keep-alive")
+
+        body_bytes = body_out.encode("utf-8") if isinstance(body_out, str) else (body_out or b"")
+
+        # 1. ETag & Conditional 304 Not Modified check
+        if method in ("GET", "HEAD") and status == 200:
+            etag = headers_out.get("ETag") or headers_out.get("etag")
+            if not etag and body_bytes:
+                content_sample = body_bytes[:32768] + str(len(body_bytes)).encode("ascii")
+                etag = f'"{hashlib.md5(content_sample).hexdigest()}"'
+                headers_out["ETag"] = etag
+            inm = req_headers.get("if-none-match", "").strip()
+            if etag and inm and (etag in inm or inm == "*"):
+                status = 304
+                body_bytes = b""
+
+        # 2. Dynamic GZIP Compression for fast network delivery
+        if status == 200 and len(body_bytes) >= 256:
+            clean_ctype = ctype_out.split(";")[0].strip().lower() if ctype_out else ""
+            if any(clean_ctype.startswith(pref) for pref in COMPRESSIBLE_MIMES):
+                accept_enc = req_headers.get("accept-encoding", "").lower()
+                if "gzip" in accept_enc:
+                    try:
+                        compressed = gzip.compress(body_bytes, compresslevel=6)
+                        if len(compressed) < len(body_bytes):
+                            body_bytes = compressed
+                            headers_out["Content-Encoding"] = "gzip"
+                            headers_out["Vary"] = "Accept-Encoding"
+                    except Exception:
+                        pass
 
         try:
             self.send_response(status)
             self.send_header("Content-Type", ctype_out)
             self.send_header("Content-Length", str(len(body_bytes)))
             for hk, hv in headers_out.items():
-                self.send_header(hk, hv)
+                if hk.lower() not in ("content-type", "content-length"):
+                    self.send_header(hk, hv)
             self.end_headers()
-            if method != "HEAD":
+            if method != "HEAD" and body_bytes:
                 self.wfile.write(body_bytes)
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
