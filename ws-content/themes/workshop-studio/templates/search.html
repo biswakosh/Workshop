@@ -1,0 +1,33 @@
+<!-- wp:template-part {"slug":"header"} /-->
+
+<main class="wp-block-group" style="padding-top:2rem;padding-bottom:3rem;">
+  <div class="alignwide" style="margin-bottom:2rem;border-bottom:1px solid rgba(15,23,42,0.08);padding-bottom:1.5rem;">
+    <p class="ws-fw-kicker">Query Search</p>
+    <h1 style="margin:0 0 1rem;font-size:2.2rem;letter-spacing:-0.025em;font-family:'Plus Jakarta Sans',system-ui,sans-serif;">Search Results</h1>
+    <!-- wp:search /-->
+  </div>
+
+  <!-- wp:query {"query":{"perPage":8,"postType":"post"}} -->
+  <div class="wp-block-query alignwide ws-fw-posts-grid-wrap">
+    <!-- wp:post-template -->
+      <article class="ws-fw-post-card">
+        <div class="ws-fw-card-meta">
+          <!-- wp:post-terms {"term":"category"} /-->
+          <span>·</span>
+          <!-- wp:post-date /-->
+        </div>
+        <!-- wp:post-title {"level":3,"isLink":true} /-->
+        <!-- wp:post-excerpt /-->
+      </article>
+    <!-- /wp:post-template -->
+    <!-- wp:query-no-results -->
+      <div class="ws-fw-empty">
+        <p>No posts matched your search terms. Try searching with different keywords.</p>
+      </div>
+    <!-- /wp:query-no-results -->
+    <!-- wp:query-pagination /-->
+  </div>
+  <!-- /wp:query -->
+</main>
+
+<!-- wp:template-part {"slug":"footer"} /-->

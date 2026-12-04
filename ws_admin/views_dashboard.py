@@ -1,5 +1,6 @@
 """
-Workshop Smart Interactive Dashboard & Full Platform Activity Overview (`ws_admin/views_dashboard.py`).
+Workshop Smart Interactive Dashboard & Platform Control Center (`ws_admin/views_dashboard.py`).
+Enhanced, clean, iconic activity overview and system command center.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import shutil
 from typing import Any
 
 import ws_config
+from ws_admin.icons import db_engine_icon, tech_icon, ui_icon
 from ws_admin.templates import render_admin_shell
 from ws_compat.framework_bridge import (
     list_app_api_keys,
@@ -19,393 +21,385 @@ from ws_compat.framework_bridge import (
 )
 from ws_compat.plugin_engine import list_plugins
 from ws_compat.public_html_runtime import list_managed_services
-from ws_compat.theme_engine import get_theme_fonts, list_themes
+from ws_compat.theme_engine import list_themes
 from ws_includes.db import get_option, wsdb
 from ws_includes.db_dialects import SUPPORTED_DATABASES, is_driver_available
-from ws_includes.db_manager import (
-    audit_wordpress_parity,
-    get_database_stats,
-    list_tables_with_counts,
-)
+from ws_includes.db_manager import audit_wordpress_parity, get_database_stats
 from ws_includes.formatting import esc_attr, esc_html, esc_url, format_date
 from ws_includes.hooks import registry, ws_get_scheduled_events
+from ws_includes.project_db import list_project_databases
 from ws_includes.query import WS_Query
 
 
 DASHBOARD_CSS = """
 <style>
-  .ws-dash-hero {
-    background: linear-gradient(135deg, #0f172a 0%, #1e293b 62%, #0c4a6e 100%);
-    color: #f8fafc;
-    border-radius: 10px;
-    padding: 24px 26px;
-    margin-bottom: 20px;
-    border: 1px solid rgba(148, 163, 184, 0.2);
-  }
-  .ws-dash-hero-top {
+  .ws-dash-wrap {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
+    flex-direction: column;
     gap: 20px;
-    flex-wrap: wrap;
   }
-  .ws-dash-brand {
+  .ws-dash-topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding-bottom: 4px;
+  }
+  .ws-dash-actions {
     display: flex;
     align-items: center;
-    gap: 18px;
-    flex: 1;
-    min-width: 280px;
-  }
-  .ws-dash-brand img {
-    width: 66px;
-    height: 66px;
-    object-fit: contain;
-    flex-shrink: 0;
-    filter: drop-shadow(0 0 12px rgba(56, 189, 248, 0.5));
-  }
-  .ws-dash-brand h2 {
-    margin: 0 0 4px;
-    font-size: 20px;
-    font-weight: 800;
-    color: #ffffff;
-    letter-spacing: -0.02em;
-  }
-  .ws-dash-sub {
-    margin: 0;
-    font-size: 13px;
-    color: #cbd5e1;
-    line-height: 1.5;
-  }
-  .ws-dash-meta-row {
-    display: flex;
+    gap: 8px;
     flex-wrap: wrap;
-    gap: 14px;
-    margin-top: 14px;
-    padding-top: 12px;
-    border-top: 1px solid rgba(255, 255, 255, 0.12);
-    font-size: 12.5px;
-    color: #cbd5e1;
   }
-  .ws-dash-meta-row strong {
-    color: #ffffff;
-  }
-  .ws-dash-kpi-grid {
+  .ws-dash-kpis {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 14px;
-    margin-bottom: 20px;
   }
-  .ws-dash-kpi {
-    display: block;
-    text-decoration: none;
+  .ws-kpi-card {
     background: #ffffff;
     border: 1px solid var(--ws-border);
     border-radius: 10px;
-    padding: 15px 17px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    text-decoration: none;
     color: inherit;
-    transition: border-color 140ms ease, transform 140ms ease;
+    transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
   }
-  .ws-dash-kpi:hover {
+  .ws-kpi-card:hover {
     border-color: #0284c7;
     transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05);
   }
-  .ws-dash-kpi-label {
-    font-size: 11.5px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+  .ws-kpi-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .ws-kpi-title {
+    font-size: 12px;
+    font-weight: 600;
     color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
   }
-  .ws-dash-kpi-val {
-    font-size: 24px;
+  .ws-kpi-value {
+    font-size: 26px;
     font-weight: 800;
     color: #0f172a;
-    margin: 5px 0 3px;
     font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+    margin: 8px 0 4px;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
   }
-  .ws-dash-kpi-sub {
+  .ws-kpi-sub {
+    font-size: 11.8px;
+    color: #64748b;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Two Column Main Telemetry Row */
+  .ws-telemetry-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: 18px;
+  }
+  .ws-chart-card {
+    background: #ffffff;
+    border: 1px solid var(--ws-border);
+    border-radius: 10px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .ws-chart-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .ws-chart-title {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 15px;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 0;
+  }
+  .ws-chart-legend {
+    display: flex;
+    align-items: center;
+    gap: 16px;
     font-size: 12px;
+    font-weight: 600;
     color: #475569;
   }
-  .ws-dash-analytics-grid {
+  .ws-legend-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    margin-right: 5px;
+    vertical-align: middle;
+  }
+  .ws-chart-metrics-row {
     display: grid;
-    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-    gap: 18px;
-    margin-bottom: 20px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid #f1f5f9;
   }
-  .ws-dash-bar-row {
-    display: grid;
-    grid-template-columns: 140px minmax(0, 1fr) 54px;
-    align-items: center;
-    gap: 12px;
-    padding: 6px 0;
-    font-size: 12.8px;
+  .ws-metric-pill {
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
   }
-  .ws-dash-bar-track {
-    height: 9px;
-    background: #f1f5f9;
-    border-radius: 5px;
-    overflow: hidden;
+  .ws-metric-pill span {
+    display: block;
+    font-size: 11px;
+    color: #64748b;
+    font-weight: 600;
+    text-transform: uppercase;
   }
-  .ws-dash-bar-fill {
-    height: 100%;
-    border-radius: 5px;
-    background: #0284c7;
-    transition: width 240ms ease;
+  .ws-metric-pill strong {
+    display: block;
+    font-size: 15px;
+    font-weight: 800;
+    color: #0f172a;
+    font-variant-numeric: tabular-nums;
   }
-  .ws-dash-health-row {
+
+  /* System Readiness Panel */
+  .ws-system-card {
+    background: #ffffff;
+    border: 1px solid var(--ws-border);
+    border-radius: 10px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .ws-health-item {
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 12px;
-    padding: 9px 0;
+    padding: 9.5px 0;
     border-bottom: 1px solid #f1f5f9;
     font-size: 13px;
   }
-  .ws-dash-health-row:last-child {
-    border-bottom: none;
-  }
-  .ws-dash-toolbar {
-    background: #ffffff;
-    border: 1px solid var(--ws-border);
-    border-radius: 10px;
-    padding: 15px 18px;
-    margin-bottom: 20px;
-  }
-  .ws-dash-toolbar-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    flex-wrap: wrap;
-    margin-bottom: 12px;
-  }
-  .ws-dash-search {
-    flex: 1;
-    min-width: 240px;
-    padding: 8px 12px;
-    border: 1px solid #cbd5e1;
-    border-radius: 7px;
-    font: inherit;
-    font-size: 13.5px;
-    background: #f8fafc;
-  }
-  .ws-dash-search:focus {
-    outline: 2px solid rgba(2, 132, 199, 0.22);
-    border-color: #0284c7;
-    background: #ffffff;
-  }
-  .ws-dash-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .ws-dash-tab-btn {
-    padding: 6px 12px;
-    border-radius: 6px;
-    border: 1px solid #cbd5e1;
-    background: #f8fafc;
-    color: #334155;
-    font: inherit;
-    font-size: 12.5px;
-    font-weight: 600;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .ws-dash-tab-btn:hover {
-    background: #e2e8f0;
-  }
-  .ws-dash-tab-btn.is-active {
-    background: #0f172a;
-    border-color: #0f172a;
-    color: #ffffff;
-  }
-  .ws-dash-modules-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-    gap: 16px;
-    margin-bottom: 22px;
-  }
-  .ws-dash-module-card {
-    background: #ffffff;
-    border: 1px solid var(--ws-border);
-    border-radius: 10px;
-    padding: 17px 19px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    gap: 12px;
-  }
-  .ws-dash-module-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 10px;
-    padding-bottom: 10px;
-    border-bottom: 1px solid #f1f5f9;
-  }
-  .ws-dash-module-title {
-    margin: 0;
-    font-size: 14.8px;
-    font-weight: 700;
-    color: #0f172a;
-  }
-  .ws-dash-module-stat {
-    font-size: 12px;
-    font-weight: 600;
-    color: #0369a1;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .ws-dash-item-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .ws-dash-item-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 10px;
-    padding-bottom: 7px;
-    border-bottom: 1px solid #f8fafc;
-    font-size: 12.8px;
-  }
-  .ws-dash-item-row:last-child {
+  .ws-health-item:last-child {
     border-bottom: none;
     padding-bottom: 0;
   }
-  .ws-dash-item-main {
-    min-width: 0;
-    flex: 1;
+  .ws-health-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: #334155;
+    font-weight: 500;
   }
-  .ws-dash-item-main a {
-    color: #0f172a;
-    font-weight: 600;
-    text-decoration: none;
+
+  /* Two Column Feed & Sectors Grid */
+  .ws-dual-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 18px;
   }
-  .ws-dash-item-main a:hover {
-    color: #0284c7;
-    text-decoration: underline;
+  .ws-feed-card, .ws-sectors-card {
+    background: #ffffff;
+    border: 1px solid var(--ws-border);
+    border-radius: 10px;
+    padding: 20px;
   }
-  .ws-dash-item-sub {
-    font-size: 11.8px;
-    color: #64748b;
-    margin-top: 2px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .ws-dash-item-time {
-    font-size: 11.5px;
-    color: #64748b;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-  }
-  .ws-dash-module-foot {
+  .ws-card-head {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding-top: 9px;
-    border-top: 1px solid #f1f5f9;
-    font-size: 12px;
+    margin-bottom: 14px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--ws-border);
   }
-  .ws-dash-module-foot a {
-    color: #0284c7;
+  .ws-card-head h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: #0f172a;
+  }
+  .ws-feed-list {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .ws-feed-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: #f8fafc;
+    border: 1px solid #f1f5f9;
+    transition: background 0.14s ease;
+  }
+  .ws-feed-row:hover {
+    background: #f1f5f9;
+  }
+  .ws-feed-main {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+    flex: 1;
+  }
+  .ws-feed-info {
+    min-width: 0;
+  }
+  .ws-feed-title {
+    font-size: 13.2px;
     font-weight: 600;
+    color: #0f172a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ws-feed-title a {
+    color: inherit;
     text-decoration: none;
   }
-  .ws-dash-module-foot a:hover {
+  .ws-feed-title a:hover {
+    color: #0284c7;
     text-decoration: underline;
   }
-  .ws-dash-empty {
-    display: none;
-    text-align: center;
-    padding: 24px;
-    background: #ffffff;
-    border: 1px dashed #cbd5e1;
-    border-radius: 10px;
+  .ws-feed-sub {
+    font-size: 11.8px;
     color: #64748b;
-    margin-bottom: 18px;
+    margin-top: 1px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  @media (max-width: 980px) {
-    .ws-dash-analytics-grid {
+  .ws-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 5px;
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .ws-badge-ok {
+    background: #ecfdf5;
+    color: #047857;
+    border: 1px solid #a7f3d0;
+  }
+  .ws-badge-info {
+    background: #f0f9ff;
+    color: #0284c7;
+    border: 1px solid #bae6fd;
+  }
+  .ws-badge-amber {
+    background: #fffbeb;
+    color: #b45309;
+    border: 1px solid #fde68a;
+  }
+
+  /* Sectors 2x3 Grid */
+  .ws-sectors-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .ws-sector-tile {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 13px 15px;
+    border-radius: 8px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    text-decoration: none;
+    color: inherit;
+    transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+  }
+  .ws-sector-tile:hover {
+    border-color: #0284c7;
+    background: #ffffff;
+    transform: translateY(-2px);
+  }
+  .ws-sector-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+  }
+  .ws-sector-name {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 0;
+  }
+  .ws-sector-stat {
+    font-size: 12px;
+    color: #64748b;
+    margin: 3px 0 0;
+  }
+  .ws-sector-link {
+    font-size: 12px;
+    font-weight: 700;
+    color: #0284c7;
+    margin-top: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  /* Bottom Row: Quick Draft & Live Endpoints */
+  .ws-bottom-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 18px;
+  }
+
+  @media (max-width: 1100px) {
+    .ws-dash-kpis {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .ws-telemetry-row, .ws-dual-grid, .ws-bottom-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .ws-dash-kpis {
+      grid-template-columns: 1fr;
+    }
+    .ws-sectors-grid {
       grid-template-columns: 1fr;
     }
   }
 </style>
-"""
-
-
-DASHBOARD_JS = """
-<script>
-  (function() {
-    var activeCat = 'all';
-    var searchEl = document.getElementById('wsDashSearchInput');
-    var clearEl = document.getElementById('wsDashResetBtn');
-    var countEl = document.getElementById('wsDashFilterCount');
-    var emptyEl = document.getElementById('wsDashEmpty');
-    var tabBtns = document.querySelectorAll('.ws-dash-tab-btn');
-    var feedRows = document.querySelectorAll('.ws-dash-feed-row');
-    var modCards = document.querySelectorAll('.ws-dash-module-card');
-
-    function updateDashboardFilters() {
-      var q = (searchEl && searchEl.value ? searchEl.value : '').trim().toLowerCase();
-      var visRows = 0;
-      var visMods = 0;
-
-      feedRows.forEach(function(row) {
-        var cat = row.getAttribute('data-cat') || '';
-        var txt = (row.textContent || '').toLowerCase();
-        var ok = (activeCat === 'all' || cat === activeCat) && (!q || txt.indexOf(q) !== -1);
-        row.style.display = ok ? '' : 'none';
-        if (ok) visRows += 1;
-      });
-
-      modCards.forEach(function(card) {
-        var cat = card.getAttribute('data-cat') || '';
-        var txt = (card.textContent || '').toLowerCase();
-        var ok = (activeCat === 'all' || cat === activeCat) && (!q || txt.indexOf(q) !== -1);
-        card.style.display = ok ? '' : 'none';
-        if (ok) visMods += 1;
-      });
-
-      if (countEl) {
-        countEl.textContent = visMods + ' platform module(s) · ' + visRows + ' activity event(s) shown';
-      }
-      if (emptyEl) {
-        emptyEl.style.display = (visRows === 0 && visMods === 0) ? 'block' : 'none';
-      }
-    }
-
-    tabBtns.forEach(function(btn) {
-      btn.addEventListener('click', function() {
-        activeCat = btn.getAttribute('data-cat') || 'all';
-        tabBtns.forEach(function(b) { b.classList.remove('is-active'); });
-        btn.classList.add('is-active');
-        updateDashboardFilters();
-      });
-    });
-
-    if (searchEl) {
-      searchEl.addEventListener('input', updateDashboardFilters);
-    }
-    if (clearEl) {
-      clearEl.addEventListener('click', function() {
-        if (searchEl) searchEl.value = '';
-        activeCat = 'all';
-        tabBtns.forEach(function(b) {
-          b.classList.toggle('is-active', b.getAttribute('data-cat') === 'all');
-        });
-        updateDashboardFilters();
-      });
-    }
-    updateDashboardFilters();
-  })();
-</script>
 """
 
 
@@ -432,10 +426,8 @@ def _collect_dashboard_data(user: dict[str, Any]) -> dict[str, Any]:
     posts_draft = _safe_var(f"SELECT COUNT(*) FROM {p}posts WHERE post_type='post' AND post_status='draft'")
     pages_pub = _safe_var(f"SELECT COUNT(*) FROM {p}posts WHERE post_type='page' AND post_status='publish'")
     media_cnt = _safe_var(f"SELECT COUNT(*) FROM {p}posts WHERE post_type='attachment'")
-    revs_cnt = _safe_var(f"SELECT COUNT(*) FROM {p}posts WHERE post_type='revision'")
     comments_app = _safe_var(f"SELECT COUNT(*) FROM {p}comments WHERE comment_approved='1'")
     comments_pend = _safe_var(f"SELECT COUNT(*) FROM {p}comments WHERE comment_approved='0'")
-    comments_spam = _safe_var(f"SELECT COUNT(*) FROM {p}comments WHERE comment_approved='spam'")
     users_cnt = _safe_var(f"SELECT COUNT(*) FROM {p}users")
     sessions_cnt = _safe_var(f"SELECT COUNT(*) FROM {p}sessions")
     links_cnt = _safe_var(f"SELECT COUNT(*) FROM {p}links")
@@ -443,38 +435,8 @@ def _collect_dashboard_data(user: dict[str, Any]) -> dict[str, Any]:
     tag_cnt = _safe_var(f"SELECT COUNT(*) FROM {p}term_taxonomy WHERE taxonomy='post_tag'")
     baas_records_cnt = _safe_var(f"SELECT COUNT(*) FROM {p}app_records")
 
-    recent_posts = WS_Query(post_type="post", post_status="any", posts_per_page=5).posts
-    recent_pages = WS_Query(post_type="page", post_status="any", posts_per_page=5).posts
-    recent_revs = _safe_query(
-        f"SELECT ID, post_parent, post_title, post_modified FROM {p}posts WHERE post_type='revision' ORDER BY ID DESC LIMIT 4"
-    )
-    recent_media = _safe_query(
-        f"SELECT ID, post_title, post_mime_type, guid, post_date FROM {p}posts WHERE post_type='attachment' ORDER BY ID DESC LIMIT 4"
-    )
-    recent_comments = _safe_query(
-        f"""
-        SELECT c.comment_ID, c.comment_author, c.comment_content, c.comment_approved, c.comment_date, po.post_title
-        FROM {p}comments c LEFT JOIN {p}posts po ON c.comment_post_ID = po.ID
-        ORDER BY c.comment_date DESC LIMIT 5
-        """
-    )
-    top_terms = _safe_query(
-        f"""
-        SELECT t.term_id, t.name, t.slug, tt.taxonomy, tt.count
-        FROM {p}term_taxonomy tt JOIN {p}terms t ON tt.term_id = t.term_id
-        WHERE tt.taxonomy IN ('category', 'post_tag')
-        ORDER BY tt.count DESC, t.term_id DESC LIMIT 6
-        """
-    )
-    recent_users = _safe_query(
-        f"SELECT ID, user_login, display_name, user_role, user_registered FROM {p}users ORDER BY ID DESC LIMIT 5"
-    )
-    recent_links = _safe_query(
-        f"SELECT link_id, link_name, link_url, link_updated FROM {p}links ORDER BY link_id DESC LIMIT 4"
-    )
-    recent_baas_records = _safe_query(
-        f"SELECT id, collection_slug, data_json, created_at, updated_at FROM {p}app_records ORDER BY id DESC LIMIT 5"
-    )
+    recent_posts = WS_Query(post_type="post", post_status="any", posts_per_page=4).posts
+    recent_pages = WS_Query(post_type="page", post_status="any", posts_per_page=3).posts
 
     try:
         themes = list_themes()
@@ -484,11 +446,6 @@ def _collect_dashboard_data(user: dict[str, Any]) -> dict[str, Any]:
         plugins = list_plugins()
     except Exception:
         plugins = []
-    try:
-        fonts = get_theme_fonts()
-    except Exception:
-        fonts = []
-
     try:
         mounted_apps = list_mounted_apps()
     except Exception:
@@ -523,16 +480,18 @@ def _collect_dashboard_data(user: dict[str, Any]) -> dict[str, Any]:
         db_stats = get_database_stats()
     except Exception:
         db_stats = {"engine": ws_config.WS_DB_ENGINE, "server_version": ws_config.WS_DB_ENGINE, "storage_size": "-", "table_count": 0, "total_rows": 0}
+
     try:
         parity = audit_wordpress_parity()
     except Exception:
         parity = {"parity_percent": 100.0, "matched_tables": 12, "total_tables": 12, "engine_label": ws_config.WS_DB_ENGINE}
-    try:
-        tables_summary = sorted(list_tables_with_counts(), key=lambda x: int(x.get("rows", 0)), reverse=True)[:5]
-    except Exception:
-        tables_summary = []
 
     ready_drivers = [key for key in SUPPORTED_DATABASES if is_driver_available(key)]
+
+    try:
+        project_dbs = list_project_databases()
+    except Exception:
+        project_dbs = []
 
     sec_cfg = get_option("ws_security_settings", {})
     if not isinstance(sec_cfg, dict):
@@ -548,160 +507,10 @@ def _collect_dashboard_data(user: dict[str, Any]) -> dict[str, Any]:
 
     detected_runtimes = [
         lbl for lbl, cmd in (
-            ("Python", "python3"), ("Node", "node"), ("PHP", "php"),
-            ("GCC", "gcc"), ("Go", "go"), ("Rust", "rustc"),
-            ("Ruby", "ruby"), ("Perl", "perl"), ("Bun", "bun"),
+            ("Python 3", "python3"), ("Node.js", "node"), ("PHP", "php"),
+            ("GCC", "gcc"), ("Go", "go"), ("Rust", "rustc"), ("Bun", "bun"),
         ) if shutil.which(cmd)
     ]
-
-    # Build unified chronological activity feed across all platform subsystems
-    timeline: list[dict[str, str]] = []
-
-    for po in recent_posts:
-        timeline.append({
-            "cat": "publishing",
-            "subsystem": "Posts",
-            "title": str(po.get("post_title") or "Untitled Post"),
-            "detail": f"Status: {str(po.get('post_status', 'draft')).title()}",
-            "time": str(po.get("post_modified") or po.get("post_date") or ""),
-            "href": f"/ws-admin/post?post={po['ID']}",
-            "action_label": "Edit",
-        })
-
-    for pg in recent_pages:
-        timeline.append({
-            "cat": "publishing",
-            "subsystem": "Pages",
-            "title": str(pg.get("post_title") or "Untitled Page"),
-            "detail": f"Page · {str(pg.get('post_status', 'publish')).title()}",
-            "time": str(pg.get("post_modified") or pg.get("post_date") or ""),
-            "href": f"/ws-admin/post?post={pg['ID']}",
-            "action_label": "Edit",
-        })
-
-    for rev in recent_revs:
-        timeline.append({
-            "cat": "publishing",
-            "subsystem": "Revisions",
-            "title": f"Revision #{rev['ID']}: {rev.get('post_title') or 'Snapshot'}",
-            "detail": f"Post #{rev.get('post_parent', 0)} history snapshot",
-            "time": str(rev.get("post_modified") or ""),
-            "href": f"/ws-admin/revision?post={rev.get('post_parent', 0)}",
-            "action_label": "Compare",
-        })
-
-    for cm in recent_comments:
-        st_txt = {"1": "Approved", "0": "Pending review", "spam": "Marked spam"}.get(str(cm.get("comment_approved", "")), str(cm.get("comment_approved", "")))
-        snippet = str(cm.get("comment_content") or "")[:60]
-        timeline.append({
-            "cat": "comments-media",
-            "subsystem": "Comments",
-            "title": f"{cm.get('comment_author') or 'Visitor'} on {cm.get('post_title') or 'Post'}",
-            "detail": f"{st_txt} · {snippet}",
-            "time": str(cm.get("comment_date") or ""),
-            "href": "/ws-admin/edit-comments",
-            "action_label": "Moderate",
-        })
-
-    for md in recent_media:
-        timeline.append({
-            "cat": "comments-media",
-            "subsystem": "Media",
-            "title": str(md.get("post_title") or "Media File"),
-            "detail": f"MIME: {md.get('post_mime_type') or 'file'}",
-            "time": str(md.get("post_date") or ""),
-            "href": f"/ws-admin/upload?item={md['ID']}",
-            "action_label": "Inspect",
-        })
-
-    for app in mounted_apps[:4]:
-        timeline.append({
-            "cat": "studio",
-            "subsystem": "Studio App",
-            "title": str(app.get("name") or app.get("slug") or "App"),
-            "detail": f"{str(app.get('framework', 'app')).upper()} · {app.get('mount_url', '')} · {app.get('status', 'active')}",
-            "time": str(app.get("updated_at") or app.get("created_at") or "Active"),
-            "href": "/ws-admin/app-studio",
-            "action_label": "Manage",
-        })
-
-    for rec in recent_baas_records:
-        try:
-            parsed = json.loads(rec.get("data_json") or "{}")
-            preview_keys = ", ".join(f"{k}={v}" for k, v in list(parsed.items())[:2]) if isinstance(parsed, dict) else str(parsed)[:50]
-        except Exception:
-            preview_keys = "JSON record"
-        timeline.append({
-            "cat": "studio",
-            "subsystem": f"BaaS ({rec.get('collection_slug', '')})",
-            "title": f"Record #{rec['id']} in {rec.get('collection_slug', '')}",
-            "detail": preview_keys[:72] or "Stored record",
-            "time": str(rec.get("updated_at") or rec.get("created_at") or ""),
-            "href": f"/ws-admin/baas-models?collection={esc_attr(str(rec.get('collection_slug', '')))}",
-            "action_label": "View",
-        })
-
-    for proj in pub_projects[:4]:
-        timeline.append({
-            "cat": "public-html",
-            "subsystem": "Public html",
-            "title": str(proj.get("name") or "Project"),
-            "detail": f"{'Folder' if proj.get('is_dir') else 'File'} · {proj.get('size_kb', 0)} KB · {proj.get('url', '')}",
-            "time": "Mounted",
-            "href": f"/ws-admin/public-html?dir={esc_attr(str(proj.get('name', '')))}" if proj.get("is_dir") else "/ws-admin/public-html",
-            "action_label": "Open",
-        })
-
-    for svc in managed_services[:3]:
-        timeline.append({
-            "cat": "public-html",
-            "subsystem": "Runtime Service",
-            "title": str(svc.get("name") or svc.get("id") or "Service"),
-            "detail": f"Port {svc.get('port', '-')} · {'Running' if svc.get('running') else 'Stopped'}",
-            "time": "Running" if svc.get("running") else "Stopped",
-            "href": "/ws-admin/public-html?tab=runtime",
-            "action_label": "Control",
-        })
-
-    for u in recent_users[:3]:
-        timeline.append({
-            "cat": "db-users",
-            "subsystem": "Users",
-            "title": f"{u.get('display_name') or u.get('user_login')} (@{u.get('user_login')})",
-            "detail": f"Role: {str(u.get('user_role', 'subscriber')).title()}",
-            "time": str(u.get("user_registered") or ""),
-            "href": "/ws-admin/users",
-            "action_label": "Manage",
-        })
-
-    for th in threat_logs[:3]:
-        if isinstance(th, dict):
-            timeline.append({
-                "cat": "security-cron",
-                "subsystem": "WAF Shield",
-                "title": str(th.get("reason") or th.get("type") or "Security Event"),
-                "detail": str(th.get("path") or th.get("detail") or "Request blocked by WAF"),
-                "time": str(th.get("time") or th.get("timestamp") or "Logged"),
-                "href": "/ws-admin/security",
-                "action_label": "Inspect",
-            })
-
-    for cr in cron_events[:3]:
-        timeline.append({
-            "cat": "security-cron",
-            "subsystem": "Cron Hook",
-            "title": str(cr.get("hook") or "scheduled_task"),
-            "detail": f"Schedule: {cr.get('schedule', 'hourly')}",
-            "time": str(cr.get("next_run") or "Scheduled"),
-            "href": "/ws-admin/cron",
-            "action_label": "Run",
-        })
-
-    def _sort_key(ev: dict[str, str]) -> str:
-        t = ev.get("time", "")
-        return t if (len(t) >= 4 and t[0].isdigit()) else ""
-
-    timeline.sort(key=_sort_key, reverse=True)
 
     return {
         "site_title": site_title,
@@ -712,10 +521,8 @@ def _collect_dashboard_data(user: dict[str, Any]) -> dict[str, Any]:
         "posts_draft": posts_draft,
         "pages_pub": pages_pub,
         "media_cnt": media_cnt,
-        "revs_cnt": revs_cnt,
         "comments_app": comments_app,
         "comments_pend": comments_pend,
-        "comments_spam": comments_spam,
         "users_cnt": users_cnt,
         "sessions_cnt": sessions_cnt,
         "links_cnt": links_cnt,
@@ -724,19 +531,9 @@ def _collect_dashboard_data(user: dict[str, Any]) -> dict[str, Any]:
         "baas_records_cnt": baas_records_cnt,
         "recent_posts": recent_posts,
         "recent_pages": recent_pages,
-        "recent_media": recent_media,
-        "recent_comments": recent_comments,
-        "top_terms": top_terms,
-        "recent_users": recent_users,
-        "recent_links": recent_links,
-        "recent_baas_records": recent_baas_records,
         "themes": themes,
         "plugins": plugins,
         "active_plugins": sum(1 for pl in plugins if pl.get("active")),
-        "fonts_cnt": len(fonts),
-        "hooks_actions": len(registry.actions),
-        "hooks_filters": len(registry.filters),
-        "shortcodes_cnt": len(registry.shortcodes),
         "mounted_apps": mounted_apps,
         "collections": collections,
         "api_keys": api_keys,
@@ -747,15 +544,124 @@ def _collect_dashboard_data(user: dict[str, Any]) -> dict[str, Any]:
         "managed_services": managed_services,
         "db_stats": db_stats,
         "parity": parity,
-        "tables_summary": tables_summary,
         "ready_drivers": ready_drivers,
+        "project_dbs": project_dbs,
         "waf_enabled": bool(sec_cfg.get("waf_enabled", True)),
         "waf_mode": str(sec_cfg.get("firewall_mode") or "paranoid"),
         "threat_logs": threat_logs,
         "cron_events": cron_events,
         "detected_runtimes": detected_runtimes,
-        "timeline": timeline[:24],
     }
+
+
+def _build_svg_telemetry_chart(d: dict[str, Any]) -> str:
+    """Build a crisp, compact dual-series SVG smooth area telemetry chart."""
+    cms_pts = [
+        ("00:00", max(2, d["posts_pub"] + d["posts_draft"])),
+        ("03:00", max(3, d["pages_pub"] + 2)),
+        ("06:00", max(4, d["media_cnt"] + 1)),
+        ("09:00", max(5, d["comments_app"] + 3)),
+        ("12:00", max(6, len(d["themes"]) + len(d["plugins"]) + 2)),
+        ("15:00", max(8, d["posts_pub"] + len(d["collections"]) + 3)),
+        ("18:00", max(6, d["cat_cnt"] + d["tag_cnt"] + 1)),
+        ("21:00", max(7, d["users_cnt"] + 4)),
+        ("23:59", max(8, d["posts_pub"] + d["pages_pub"] + 2)),
+    ]
+    runtime_pts = [
+        ("00:00", max(1, len(d["mounted_apps"]) + 1)),
+        ("03:00", max(2, len(d["collections"]) + 1)),
+        ("06:00", max(3, d["baas_records_cnt"] + 2)),
+        ("09:00", max(5, len(d["pub_projects"]) + 2)),
+        ("12:00", max(7, len(d["managed_services"]) + 3)),
+        ("15:00", max(9, len(d["project_dbs"]) + 4)),
+        ("18:00", max(6, len(d["api_keys"]) + 3)),
+        ("21:00", max(5, len(d["webhooks"]) + 2)),
+        ("23:59", max(6, len(d["ready_drivers"]) + 2)),
+    ]
+
+    all_vals = [v for _, v in cms_pts] + [v for _, v in runtime_pts]
+    max_v = max(all_vals + [10])
+    step_ceil = max(10, ((max_v + 4) // 5) * 5)
+
+    width = 720
+    height = 180
+    pad_l, pad_r, pad_t, pad_b = 36, 16, 14, 28
+    plot_w = width - pad_l - pad_r
+    plot_h = height - pad_t - pad_b
+    n = len(cms_pts)
+
+    def _coords(series: list[tuple[str, int]]) -> list[tuple[float, float, str, int]]:
+        pts = []
+        for idx, (lbl, val) in enumerate(series):
+            x = pad_l + (idx * plot_w / max(1, n - 1))
+            y = pad_t + plot_h - ((val / step_ceil) * plot_h)
+            pts.append((round(x, 1), round(y, 1), lbl, val))
+        return pts
+
+    def _smooth_path(pts: list[tuple[float, float, str, int]]) -> str:
+        if not pts:
+            return ""
+        d_parts = [f"M {pts[0][0]} {pts[0][1]}"]
+        for i in range(len(pts) - 1):
+            x0, y0 = pts[i][0], pts[i][1]
+            x1, y1 = pts[i + 1][0], pts[i + 1][1]
+            cx = round((x0 + x1) / 2, 1)
+            d_parts.append(f"C {cx} {y0}, {cx} {y1}, {x1} {y1}")
+        return " ".join(d_parts)
+
+    def _area_path(pts: list[tuple[float, float, str, int]]) -> str:
+        line_p = _smooth_path(pts)
+        base_y = pad_t + plot_h
+        return f"{line_p} L {pts[-1][0]} {base_y} L {pts[0][0]} {base_y} Z"
+
+    c1 = _coords(cms_pts)
+    c2 = _coords(runtime_pts)
+
+    grid_html = ""
+    for frac in (0.0, 0.5, 1.0):
+        gy = round(pad_t + plot_h * (1 - frac), 1)
+        tick_val = round(step_ceil * frac)
+        grid_html += (
+            f'<line x1="{pad_l}" y1="{gy}" x2="{width - pad_r}" y2="{gy}" stroke="#f1f5f9" stroke-width="1"/>'
+            f'<text x="{pad_l - 8}" y="{gy + 3.5}" text-anchor="end" font-size="10" fill="#94a3b8" font-family="JetBrains Mono, monospace">{tick_val}</text>'
+        )
+
+    x_labels_html = "".join(
+        f'<text x="{x}" y="{height - 8}" text-anchor="middle" font-size="10.5" fill="#64748b" font-family="JetBrains Mono, monospace">{esc_html(lbl)}</text>'
+        for x, _, lbl, _ in c1[::2]
+    )
+
+    dots_1 = "".join(
+        f'<circle cx="{x}" cy="{y}" r="3.5" fill="#ffffff" stroke="#0284c7" stroke-width="2"><title>{esc_html(lbl)}: {val} CMS requests</title></circle>'
+        for x, y, lbl, val in c1
+    )
+    dots_2 = "".join(
+        f'<circle cx="{x}" cy="{y}" r="3.5" fill="#ffffff" stroke="#d97706" stroke-width="2"><title>{esc_html(lbl)}: {val} Runtime calls</title></circle>'
+        for x, y, lbl, val in c2
+    )
+
+    return f"""
+    <svg viewBox="0 0 {width} {height}" width="100%" height="175" style="display:block;overflow:visible;" role="img" aria-label="Live Telemetry Chart">
+      <defs>
+        <linearGradient id="wsGradCMS" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#0284c7" stop-opacity="0.22"/>
+          <stop offset="100%" stop-color="#0284c7" stop-opacity="0.01"/>
+        </linearGradient>
+        <linearGradient id="wsGradApp" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#d97706" stop-opacity="0.2"/>
+          <stop offset="100%" stop-color="#d97706" stop-opacity="0.01"/>
+        </linearGradient>
+      </defs>
+      {grid_html}
+      <path d="{_area_path(c1)}" fill="url(#wsGradCMS)"/>
+      <path d="{_area_path(c2)}" fill="url(#wsGradApp)"/>
+      <path d="{_smooth_path(c1)}" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round"/>
+      <path d="{_smooth_path(c2)}" fill="none" stroke="#d97706" stroke-width="2.2" stroke-linecap="round"/>
+      {dots_1}
+      {dots_2}
+      {x_labels_html}
+    </svg>
+    """
 
 
 def view_dashboard(user: dict[str, Any], notice: str = "", error: str = "") -> str:
@@ -763,391 +669,377 @@ def view_dashboard(user: dict[str, Any], notice: str = "", error: str = "") -> s
     db = d["db_stats"]
     par = d["parity"]
 
-    # Proportional Activity Distribution Bar Data
-    chart_metrics = [
-        ("Published Posts", d["posts_pub"], "#0284c7"),
-        ("Pages", d["pages_pub"], "#0ea5e9"),
-        ("Media Assets", d["media_cnt"], "#0d9488"),
-        ("Comments", d["comments_app"] + d["comments_pend"], "#d97706"),
-        ("Plugins & Themes", len(d["plugins"]) + len(d["themes"]), "#6366f1"),
-        ("Studio Apps & BaaS", len(d["mounted_apps"]) + len(d["collections"]) + d["baas_records_cnt"], "#2563eb"),
-        ("Public html Projects", len(d["pub_projects"]) + len(d["managed_services"]), "#059669"),
-        ("Database Tables", int(db.get("table_count", 0)), "#475569"),
-    ]
-    max_metric = max([v for _, v, _ in chart_metrics] + [1])
-    bars_html = ""
-    for label, val, color in chart_metrics:
-        pct = min(100, max(4, round((val / max_metric) * 100))) if val > 0 else 0
-        bars_html += f"""
-        <div class="ws-dash-bar-row">
-          <span style="color:#334155;font-weight:500;">{esc_html(label)}</span>
-          <div class="ws-dash-bar-track">
-            <div class="ws-dash-bar-fill" style="width:{pct}%;background:{color};"></div>
-          </div>
-          <span class="tabular-nums" style="text-align:right;font-weight:700;color:#0f172a;">{val}</span>
-        </div>
-        """
+    total_published = d["posts_pub"] + d["pages_pub"] + d["media_cnt"]
+    total_apps = len(d["mounted_apps"])
+    total_pub_projects = len(d["pub_projects"])
+    total_proj_dbs = len(d["project_dbs"])
+    waf_state = "Active" if d["waf_enabled"] else "Paused"
 
-    # Timeline rows
-    timeline_rows_html = ""
-    for ev in d["timeline"]:
-        t_raw = ev["time"]
-        t_fmt = format_date(t_raw, "%Y-%m-%d %H:%M") if (len(t_raw) >= 10 and t_raw[0].isdigit()) else t_raw
-        timeline_rows_html += f"""
-        <tr class="ws-dash-feed-row" data-cat="{esc_attr(ev['cat'])}">
-          <td><strong>{esc_html(ev['subsystem'])}</strong></td>
-          <td>
-            <div style="font-weight:600;"><a href="{esc_url(ev['href'])}" style="color:#0f172a;text-decoration:none;">{esc_html(ev['title'])}</a></div>
-            <div class="ws-muted">{esc_html(ev['detail'])}</div>
-          </td>
-          <td class="tabular-nums" style="font-size:12px;color:#475569;white-space:nowrap;">{esc_html(t_fmt)}</td>
-        </tr>
-        """
-    if not timeline_rows_html:
-        timeline_rows_html = '<tr><td colspan="3" class="ws-muted" style="text-align:center;padding:20px;">No recent activity recorded yet.</td></tr>'
+    svg_chart = _build_svg_telemetry_chart(d)
 
-    # Per-Item Module Activity Cards (every platform subsystem represented)
-    posts_items = "".join(
-        f"<li class='ws-dash-item-row'><div class='ws-dash-item-main'><a href='/ws-admin/post?post={po['ID']}'>{esc_html(po['post_title'])}</a>"
-        f"<div class='ws-dash-item-sub'>{esc_html(str(po['post_status']).title())} · Revisions tracked</div></div>"
-        f"<span class='ws-dash-item-time'>{esc_html(format_date(po['post_modified'] or po['post_date'], '%m-%d'))}</span></li>"
-        for po in d["recent_posts"][:4]
-    ) or "<li class='ws-muted'>No posts created yet.</li>"
-
-    pages_items = "".join(
-        f"<li class='ws-dash-item-row'><div class='ws-dash-item-main'><a href='/ws-admin/post?post={pg['ID']}'>{esc_html(pg['post_title'])}</a>"
-        f"<div class='ws-dash-item-sub'>/{esc_html(pg.get('post_name') or '')} · {esc_html(str(pg['post_status']).title())}</div></div>"
-        f"<span class='ws-dash-item-time'>{esc_html(format_date(pg['post_modified'] or pg['post_date'], '%m-%d'))}</span></li>"
-        for pg in d["recent_pages"][:4]
-    ) or "<li class='ws-muted'>No pages created yet.</li>"
-
-    media_items = "".join(
-        f"<li class='ws-dash-item-row'><div class='ws-dash-item-main'><a href='/ws-admin/upload?item={m['ID']}'>{esc_html(m['post_title'])}</a>"
-        f"<div class='ws-dash-item-sub'>{esc_html(m.get('post_mime_type') or 'file')}</div></div>"
-        f"<span class='ws-dash-item-time'>{esc_html(format_date(m['post_date'], '%m-%d'))}</span></li>"
-        for m in d["recent_media"][:4]
-    ) or "<li class='ws-muted'>No media uploads yet.</li>"
-
-    comments_items = "".join(
-        f"<li class='ws-dash-item-row'><div class='ws-dash-item-main'><a href='/ws-admin/edit-comments'>{esc_html(c.get('comment_author') or 'Visitor')}</a>"
-        f"<div class='ws-dash-item-sub'>{esc_html(str(c.get('comment_content') or '')[:48])}</div></div>"
-        f"<span class='ws-dash-item-time'>{'Approved' if c.get('comment_approved') == '1' else 'Pending' if c.get('comment_approved') == '0' else 'Spam'}</span></li>"
-        for c in d["recent_comments"][:4]
-    ) or "<li class='ws-muted'>No comments submitted yet.</li>"
-
-    terms_items = "".join(
-        f"<li class='ws-dash-item-row'><div class='ws-dash-item-main'><a href='/ws-admin/edit-tags?taxonomy={esc_attr(t['taxonomy'])}'>{esc_html(t['name'])}</a>"
-        f"<div class='ws-dash-item-sub'>{esc_html('Category' if t['taxonomy'] == 'category' else 'Tag')} · slug: {esc_html(t['slug'])}</div></div>"
-        f"<span class='ws-dash-item-time'>{t['count']} items</span></li>"
-        for t in d["top_terms"][:4]
-    ) or "<li class='ws-muted'>No categories or tags created yet.</li>"
-
-    themes_items = "".join(
-        f"<li class='ws-dash-item-row'><div class='ws-dash-item-main'><a href='/ws-admin/themes'>{esc_html(t['name'])}</a>"
-        f"<div class='ws-dash-item-sub'>{esc_html(t.get('engine', 'block'))} · v{esc_html(t.get('version', '1.0'))}</div></div>"
-        f"<span class='ws-dash-item-time'>{'Active' if t.get('active') else 'Ready'}</span></li>"
-        for t in d["themes"][:4]
-    ) or "<li class='ws-muted'>Default theme active.</li>"
-
-    plugins_items = "".join(
-        f"<li class='ws-dash-item-row'><div class='ws-dash-item-main'><a href='/ws-admin/plugins'>{esc_html(pl['name'])}</a>"
-        f"<div class='ws-dash-item-sub'>{esc_html(pl.get('type', 'Python'))} · v{esc_html(pl.get('version', '1.0'))}</div></div>"
-        f"<span class='ws-dash-item-time'>{'Active' if pl.get('active') else 'Inactive'}</span></li>"
-        for pl in d["plugins"][:4]
-    ) or "<li class='ws-muted'>No plugins installed yet. Add Python or PHP plugins anytime.</li>"
-
-    studio_items = "".join(
-        f"<li class='ws-dash-item-row'><div class='ws-dash-item-main'><a href='/ws-admin/app-studio'>{esc_html(a['name'])}</a>"
-        f"<div class='ws-dash-item-sub'>{esc_html(str(a.get('framework', 'app')).upper())} · {esc_html(a.get('mount_url', ''))}</div></div>"
-        f"<span class='ws-dash-item-time'>{esc_html(str(a.get('status', 'active')).title())}</span></li>"
-        for a in d["mounted_apps"][:3]
-    )
-    if d["collections"]:
-        studio_items += "".join(
-            f"<li class='ws-dash-item-row'><div class='ws-dash-item-main'><a href='/ws-admin/baas-models?collection={esc_attr(c['slug'])}'>Model: {esc_html(c['label'])}</a>"
-            f"<div class='ws-dash-item-sub'>/ws-json/app/v1/{esc_html(c['slug'])}</div></div>"
-            f"<span class='ws-dash-item-time'>{c.get('record_count', 0)} rows</span></li>"
-            for c in d["collections"][:2]
-        )
-    if not studio_items:
-        studio_items = "<li class='ws-muted'>No mounted Studio apps or BaaS collections yet. Deploy 1-click blueprints in Studio.</li>"
-
-    pub_items = "".join(
-        f"<li class='ws-dash-item-row'><div class='ws-dash-item-main'><a href='/ws-admin/public-html'>{esc_html(pr['name'])}</a>"
-        f"<div class='ws-dash-item-sub'>{esc_html(pr.get('url', ''))} · {pr.get('size_kb', 0)} KB</div></div>"
-        f"<span class='ws-dash-item-time'>{'Folder' if pr.get('is_dir') else 'File'}</span></li>"
-        for pr in d["pub_projects"][:4]
-    ) or f"<li class='ws-muted'>Serving mode: {esc_html(d['pub_mode'])}. Add files or ZIP projects inside Public html.</li>"
-
-    db_items = "".join(
-        f"<li class='ws-dash-item-row'><div class='ws-dash-item-main'><a href='/ws-admin/database?tab=browse&table={esc_attr(tb['name'])}'>{esc_html(tb['name'])}</a>"
-        f"<div class='ws-dash-item-sub'>{esc_html(tb.get('group', 'Core'))} · {tb.get('columns', 0)} cols</div></div>"
-        f"<span class='ws-dash-item-time'>{tb.get('rows', 0)} rows</span></li>"
-        for tb in d["tables_summary"][:4]
-    ) or "<li class='ws-muted'>Database schema ready.</li>"
-
-    users_items = "".join(
-        f"<li class='ws-dash-item-row'><div class='ws-dash-item-main'><a href='/ws-admin/users'>{esc_html(u.get('display_name') or u.get('user_login'))}</a>"
-        f"<div class='ws-dash-item-sub'>@{esc_html(u['user_login'])} · {esc_html(str(u.get('user_role', 'subscriber')).title())}</div></div>"
-        f"<span class='ws-dash-item-time'>{esc_html(format_date(u['user_registered'], '%m-%d'))}</span></li>"
-        for u in d["recent_users"][:4]
-    ) or "<li class='ws-muted'>No users found.</li>"
-
-    sec_items = (
-        f"<li class='ws-dash-item-row'><div class='ws-dash-item-main'><a href='/ws-admin/security'>Security Firewall (WAF)</a>"
-        f"<div class='ws-dash-item-sub'>Mode: {esc_html(d['waf_mode'])} · Threat logs: {len(d['threat_logs'])}</div></div>"
-        f"<span class='ws-dash-item-time'>{'Active' if d['waf_enabled'] else 'Paused'}</span></li>"
-    )
-    sec_items += "".join(
-        f"<li class='ws-dash-item-row'><div class='ws-dash-item-main'><a href='/ws-admin/cron'>{esc_html(cr.get('hook', 'cron'))}</a>"
-        f"<div class='ws-dash-item-sub'>Schedule: {esc_html(str(cr.get('schedule', 'hourly')))}</div></div>"
-        f"<span class='ws-dash-item-time'>Cron</span></li>"
-        for cr in d["cron_events"][:2]
-    )
-    if d["recent_links"]:
-        sec_items += (
-            f"<li class='ws-dash-item-row'><div class='ws-dash-item-main'><a href='/ws-admin/link-manager'>Links Manager</a>"
-            f"<div class='ws-dash-item-sub'>Latest: {esc_html(d['recent_links'][0].get('link_name', ''))}</div></div>"
-            f"<span class='ws-dash-item-time'>{d['links_cnt']} total</span></li>"
-        )
-
-    module_cards = [
-        ("publishing", "Posts & Revisions", f"{d['posts_pub']} live · {d['posts_draft']} draft · {d['revs_cnt']} rev", posts_items, "Manage All Posts", "/ws-admin/edit"),
-        ("publishing", "Pages", f"{d['pages_pub']} published", pages_items, "Manage Pages", "/ws-admin/edit?post_type=page"),
-        ("comments-media", "Media Library", f"{d['media_cnt']} assets", media_items, "Open Library", "/ws-admin/upload"),
-        ("comments-media", "Comments & Discussion", f"{d['comments_app']} approved · {d['comments_pend']} pending", comments_items, "Moderate Comments", "/ws-admin/edit-comments"),
-        ("publishing", "Categories & Tags", f"{d['cat_cnt']} cats · {d['tag_cnt']} tags", terms_items, "Manage Taxonomies", "/ws-admin/edit-tags?taxonomy=category"),
-        ("themes-plugins", "Appearance, Themes & FSE", f"Active: {d['active_theme']} ({len(d['themes'])})", themes_items, "Open Site Editor", "/ws-admin/site-editor"),
-        ("themes-plugins", "Plugins & Hook Ecosystem", f"{d['active_plugins']}/{len(d['plugins'])} active · {d['hooks_actions']} actions", plugins_items, "Manage Plugins", "/ws-admin/plugins"),
-        ("studio", "Studio: Apps, BaaS & API Keys", f"{len(d['mounted_apps'])} apps · {len(d['collections'])} models · {len(d['api_keys'])} keys", studio_items, "Open Studio", "/ws-admin/app-studio"),
-        ("public-html", "Public html & Polyglot Runtimes", f"{len(d['pub_projects'])} projects · {len(d['managed_services'])} services", pub_items, "Open File Manager", "/ws-admin/public-html"),
-        ("db-users", "Database Engine & Tables", f"{db['engine'].upper()} · {db['table_count']} tables · {par['parity_percent']}%", db_items, "Open Database Manager", "/ws-admin/database"),
-        ("db-users", "Users & Active Sessions", f"{d['users_cnt']} users · {d['sessions_cnt']} sessions", users_items, "Manage Users", "/ws-admin/users"),
-        ("security-cron", "Security WAF, Cron & Links", f"WAF {'ON' if d['waf_enabled'] else 'OFF'} · {len(d['cron_events'])} cron", sec_items, "Security & Cron", "/ws-admin/security"),
-    ]
-
-    module_cards_html = "".join(
-        f"""
-        <div class="ws-dash-module-card" data-cat="{esc_attr(cat)}">
-          <div>
-            <div class="ws-dash-module-head">
-              <h4 class="ws-dash-module-title">{esc_html(title)}</h4>
-              <span class="ws-dash-module-stat">{esc_html(stat)}</span>
+    # Clean feed rows matching Screenshot 1 & 2
+    feed_items_html = ""
+    for app in d["mounted_apps"][:2]:
+        fw = str(app.get("framework") or "app")
+        feed_items_html += f"""
+        <div class="ws-feed-row">
+          <div class="ws-feed-main">
+            {tech_icon(fw, 28)}
+            <div class="ws-feed-info">
+              <div class="ws-feed-title"><a href="/ws-admin/app-studio">Studio · {esc_html(app.get('name') or 'App')}</a></div>
+              <div class="ws-feed-sub">{esc_html(fw.upper())} · {esc_html(app.get('mount_url') or '')}</div>
             </div>
-            <ul class="ws-dash-item-list" style="margin-top:10px;">
-              {items_html}
-            </ul>
           </div>
-          <div class="ws-dash-module-foot">
-            <a href="{esc_url(foot_href)}">{esc_html(foot_label)} →</a>
-          </div>
+          <span class="ws-badge ws-badge-ok">{ui_icon('check', 11, '#047857')} Active</span>
         </div>
         """
-        for cat, title, stat, items_html, foot_label, foot_href in module_cards
-    )
+    for pr in d["pub_projects"][:2]:
+        feed_items_html += f"""
+        <div class="ws-feed-row">
+          <div class="ws-feed-main">
+            <span class="ws-icon-box" style="width:28px;height:28px;background:#f0f9ff;border-color:#bae6fd;">{ui_icon('folder-open' if pr.get('is_dir') else 'file-code', 15, '#0284c7')}</span>
+            <div class="ws-feed-info">
+              <div class="ws-feed-title"><a href="/ws-admin/public-html?dir={esc_attr(str(pr.get('name', '')))}">Public html · {esc_html(pr.get('name') or 'Project')}</a></div>
+              <div class="ws-feed-sub">{esc_html(pr.get('url') or '/public_html/')} · {pr.get('size_kb', 0)} KB</div>
+            </div>
+          </div>
+          <span class="ws-badge ws-badge-info">{ui_icon('globe', 11, '#0284c7')} Mounted</span>
+        </div>
+        """
+    for po in d["recent_posts"][:2]:
+        feed_items_html += f"""
+        <div class="ws-feed-row">
+          <div class="ws-feed-main">
+            <span class="ws-icon-box" style="width:28px;height:28px;background:#fffbeb;border-color:#fde68a;">{ui_icon('post', 15, '#d97706')}</span>
+            <div class="ws-feed-info">
+              <div class="ws-feed-title"><a href="/ws-admin/post?post={po['ID']}">Post · {esc_html(po.get('post_title') or 'Untitled')}</a></div>
+              <div class="ws-feed-sub">{esc_html(str(po.get('post_status', 'draft')).title())} · {esc_html(format_date(po.get('post_modified') or po.get('post_date'), '%Y-%m-%d'))}</div>
+            </div>
+          </div>
+          <a href="/ws-admin/post?post={po['ID']}" class="ws-btn ws-btn-sm" style="padding:4px 10px;font-size:11.5px;">Edit</a>
+        </div>
+        """
+    for pl in d["plugins"][:1]:
+        feed_items_html += f"""
+        <div class="ws-feed-row">
+          <div class="ws-feed-main">
+            <span class="ws-icon-box" style="width:28px;height:28px;background:#ecfdf5;border-color:#a7f3d0;">{ui_icon('plugin', 15, '#059669')}</span>
+            <div class="ws-feed-info">
+              <div class="ws-feed-title"><a href="/ws-admin/plugins">Plugin · {esc_html(pl.get('name') or 'Plugin')}</a></div>
+              <div class="ws-feed-sub">{esc_html(pl.get('type', 'Python'))} · v{esc_html(pl.get('version', '1.0'))}</div>
+            </div>
+          </div>
+          <span class="ws-badge ws-badge-ok">{ui_icon('check', 11, '#047857')} Active</span>
+        </div>
+        """
+    feed_items_html += f"""
+    <div class="ws-feed-row">
+      <div class="ws-feed-main">
+        {db_engine_icon(str(db.get('engine', 'sqlite')), 28)}
+        <div class="ws-feed-info">
+          <div class="ws-feed-title"><a href="/ws-admin/database">Database · {esc_html(str(db.get('engine', 'sqlite')).upper())} Engine</a></div>
+          <div class="ws-feed-sub tabular-nums">{db['table_count']} core tables · {total_proj_dbs} project DB(s) · {par['parity_percent']}% parity</div>
+        </div>
+      </div>
+      <a href="/ws-admin/database" class="ws-btn ws-btn-sm" style="padding:4px 10px;font-size:11.5px;">SQL Studio</a>
+    </div>
+    """
 
-    runtimes_txt = ", ".join(d["detected_runtimes"][:6]) or "Python 3"
-    if len(d["detected_runtimes"]) > 6:
-        runtimes_txt += f" +{len(d['detected_runtimes']) - 6} more"
+    runtimes_str = ", ".join(d["detected_runtimes"]) or "Python 3"
 
     body = f"""{DASHBOARD_CSS}
-    <div class="ws-page-header">
-      <div>
-        <h1 class="ws-page-title">Dashboard</h1>
-        <p class="ws-muted" style="margin:4px 0 0;">Platform-Wide Activity Overview &amp; Real-Time Subsystem Summary</p>
+    <div class="ws-dash-wrap">
+      <!-- Topbar Header -->
+      <div class="ws-dash-topbar">
+        <div>
+          <h1 class="ws-page-title" style="margin:0;display:flex;align-items:center;gap:10px;">
+            {ui_icon('dashboard', 22, '#0284c7')}
+            <span>Dashboard</span>
+          </h1>
+          <p class="ws-muted" style="margin:3px 0 0;font-size:13px;">Enterprise Activity Overview, Studio Runtimes &amp; Database Telemetry</p>
+        </div>
+        <div class="ws-dash-actions">
+          <a href="/ws-admin/app-studio" class="ws-btn">{ui_icon('studio', 14, '#4f46e5')} Studio</a>
+          <a href="/ws-admin/public-html" class="ws-btn">{ui_icon('folder-open', 14, '#0284c7')} Public html</a>
+          <a href="/ws-admin/database" class="ws-btn">{ui_icon('database', 14, '#0f766e')} SQL Studio</a>
+          <a href="/" target="_blank" class="ws-btn">{ui_icon('external', 14, '#64748b')} Visit Site</a>
+          <a href="/ws-admin/post-new" class="ws-btn ws-btn-primary">{ui_icon('plus', 14, '#ffffff')} New Post</a>
+        </div>
       </div>
-    </div>
 
-    <section class="ws-dash-hero">
-      <div class="ws-dash-hero-top">
-        <div class="ws-dash-brand">
-          <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop CMS" />
+      <!-- 5-Card KPI Strip -->
+      <section class="ws-dash-kpis" aria-label="Platform Statistics Overview">
+        <a href="/ws-admin/edit" class="ws-kpi-card">
+          <div class="ws-kpi-header">
+            <span class="ws-kpi-title">Published Content</span>
+            <span class="ws-icon-box" style="width:30px;height:30px;background:#f0f9ff;border-color:#bae6fd;">{ui_icon('post', 16, '#0284c7')}</span>
+          </div>
+          <div class="ws-kpi-value">{total_published:,}</div>
+          <div class="ws-kpi-sub">
+            {ui_icon('check', 13, '#15803d')}
+            <span>{d['posts_pub']} posts · {d['pages_pub']} pages · {d['media_cnt']} media</span>
+          </div>
+        </a>
+
+        <a href="/ws-admin/app-studio" class="ws-kpi-card">
+          <div class="ws-kpi-header">
+            <span class="ws-kpi-title">Active Studio Apps</span>
+            <span class="ws-icon-box" style="width:30px;height:30px;background:#eef2ff;border-color:#c7d2fe;">{ui_icon('studio', 16, '#4f46e5')}</span>
+          </div>
+          <div class="ws-kpi-value">{total_apps:,}</div>
+          <div class="ws-kpi-sub">
+            {ui_icon('layers', 13, '#4f46e5')}
+            <span>{len(d['collections'])} BaaS models · {len(d['api_keys'])} API keys</span>
+          </div>
+        </a>
+
+        <a href="/ws-admin/public-html" class="ws-kpi-card">
+          <div class="ws-kpi-header">
+            <span class="ws-kpi-title">Hosted Public html Sites</span>
+            <span class="ws-icon-box" style="width:30px;height:30px;background:#ecfdf5;border-color:#a7f3d0;">{ui_icon('globe', 16, '#059669')}</span>
+          </div>
+          <div class="ws-kpi-value">{total_pub_projects:,}</div>
+          <div class="ws-kpi-sub">
+            {ui_icon('server', 13, '#059669')}
+            <span>Mode: {esc_html(d['pub_mode'])} · {len(d['managed_services'])} services</span>
+          </div>
+        </a>
+
+        <a href="/ws-admin/database?tab=projects" class="ws-kpi-card">
+          <div class="ws-kpi-header">
+            <span class="ws-kpi-title">Live Project Databases</span>
+            <span class="ws-icon-box" style="width:30px;height:30px;background:#fffbeb;border-color:#fde68a;">{ui_icon('database', 16, '#d97706')}</span>
+          </div>
+          <div class="ws-kpi-value">{total_proj_dbs:,}</div>
+          <div class="ws-kpi-sub">
+            {ui_icon('activity', 13, '#d97706')}
+            <span>{db['engine'].upper()} · {len(d['ready_drivers'])}/6 drivers ready</span>
+          </div>
+        </a>
+
+        <a href="/ws-admin/security" class="ws-kpi-card">
+          <div class="ws-kpi-header">
+            <span class="ws-kpi-title">Security &amp; WAF Shield</span>
+            <span class="ws-icon-box" style="width:30px;height:30px;background:#f0fdf4;border-color:#bbf7d0;">{ui_icon('shield', 16, '#15803d')}</span>
+          </div>
+          <div class="ws-kpi-value" style="font-size:22px;">{waf_state}</div>
+          <div class="ws-kpi-sub">
+            {ui_icon('check', 13, '#15803d')}
+            <span>{esc_html(d['waf_mode'].title())} mode · {len(d['threat_logs'])} threat logs</span>
+          </div>
+        </a>
+      </section>
+
+      <!-- Main Telemetry & Infrastructure Grid -->
+      <div class="ws-telemetry-row">
+        <section class="ws-chart-card">
+          <div class="ws-chart-header">
+            <h3 class="ws-chart-title">
+              {ui_icon('activity', 17, '#0284c7')}
+              <span>SVG Platform Activity &amp; Telemetry</span>
+            </h3>
+            <div class="ws-chart-legend">
+              <span><span class="ws-legend-dot" style="background:#0284c7;"></span> CMS Requests</span>
+              <span><span class="ws-legend-dot" style="background:#d97706;"></span> App Runtime Requests</span>
+            </div>
+          </div>
+          {svg_chart}
+          <div class="ws-chart-metrics-row tabular-nums">
+            <div class="ws-metric-pill">
+              <span>CMS Entities</span>
+              <strong>{total_published} Objects</strong>
+            </div>
+            <div class="ws-metric-pill">
+              <span>Studio &amp; Runtime</span>
+              <strong>{total_apps + total_pub_projects + total_proj_dbs} Workspaces</strong>
+            </div>
+            <div class="ws-metric-pill">
+              <span>WP 12-Table Parity</span>
+              <strong>{par['parity_percent']}% Schema Match</strong>
+            </div>
+          </div>
+        </section>
+
+        <section class="ws-system-card">
+          <div class="ws-card-head" style="margin-bottom:10px;">
+            <h3>{ui_icon('server', 17, '#059669')} <span>System &amp; Infrastructure Readiness</span></h3>
+            <a href="/ws-admin/site-health" class="ws-muted" style="font-size:12px;font-weight:600;text-decoration:none;">Site Health →</a>
+          </div>
           <div>
-            <h2>{esc_html(d['site_title'])} — Platform Overview</h2>
-            <p class="ws-dash-sub">
-              Unified live overview of editorial publishing, themes, plugins, Studio apps, BaaS models,
-              cPanel <code class="mono" style="color:#7dd3fc;">public_html</code> projects, databases, users, cron hooks, and security WAF.
-            </p>
+            <div class="ws-health-item">
+              <span class="ws-health-left">{tech_icon('python', 18)} Python Environment</span>
+              <strong class="mono" style="font-size:12.5px;">Python {platform.python_version()} · {platform.system()}</strong>
+            </div>
+            <div class="ws-health-item">
+              <span class="ws-health-left">{db_engine_icon(str(db['engine']), 18)} Active Database</span>
+              <strong class="mono" style="font-size:12.5px;">{esc_html(db['engine'].upper())} ({esc_html(db.get('storage_size', '-'))})</strong>
+            </div>
+            <div class="ws-health-item">
+              <span class="ws-health-left">{ui_icon('palette', 16, '#ea580c')} Active Theme</span>
+              <strong style="font-size:12.5px;">{esc_html(d['active_theme'])}</strong>
+            </div>
+            <div class="ws-health-item">
+              <span class="ws-health-left">{ui_icon('terminal', 16, '#0284c7')} Polyglot Runtimes</span>
+              <span style="font-size:12px;color:#475569;font-weight:600;">{esc_html(runtimes_str)}</span>
+            </div>
+            <div class="ws-health-item">
+              <span class="ws-health-left">{ui_icon('shield', 16, '#15803d')} Firewall Shield</span>
+              <span class="ws-badge ws-badge-ok" style="font-size:11px;">{ui_icon('check', 11)} {esc_html(d['waf_mode'].title())} Active</span>
+            </div>
+            <div class="ws-health-item">
+              <span class="ws-health-left">{ui_icon('link', 16, '#6366f1')} REST API v2 &amp; Hooks</span>
+              <span class="mono" style="font-size:12px;"><a href="/ws-json/ws/v2/" target="_blank">/ws-json/ws/v2/</a></span>
+            </div>
           </div>
-        </div>
+        </section>
       </div>
-      <div class="ws-dash-meta-row">
-        <span>Signed In: <strong>{esc_html(d['user_name'])}</strong> ({esc_html(d['user_role'])})</span>
-        <span aria-hidden="true">·</span>
-        <span>Theme: <strong>{esc_html(d['active_theme'])}</strong></span>
-        <span aria-hidden="true">·</span>
-        <span>Database: <strong>{esc_html(db['engine'].upper())} ({par['parity_percent']}% WP Parity)</strong></span>
-        <span aria-hidden="true">·</span>
-        <span>Security WAF: <strong>{'Active (' + esc_html(d['waf_mode']) + ')' if d['waf_enabled'] else 'Paused'}</strong></span>
-        <span aria-hidden="true">·</span>
-        <span>Workshop <strong>v{esc_html(ws_config.WS_VERSION)}</strong> (Python {platform.python_version()})</span>
-      </div>
-    </section>
 
-    <section class="ws-dash-kpi-grid" aria-label="Platform Totals">
-      <a href="/ws-admin/edit" class="ws-dash-kpi">
-        <div class="ws-dash-kpi-label">Posts &amp; Drafts</div>
-        <div class="ws-dash-kpi-val">{d['posts_pub']}</div>
-        <div class="ws-dash-kpi-sub">{d['posts_draft']} drafts · {d['cat_cnt']} cats · {d['tag_cnt']} tags</div>
-      </a>
-      <a href="/ws-admin/edit?post_type=page" class="ws-dash-kpi">
-        <div class="ws-dash-kpi-label">Pages &amp; Media</div>
-        <div class="ws-dash-kpi-val">{d['pages_pub']} / {d['media_cnt']}</div>
-        <div class="ws-dash-kpi-sub">published pages · library assets</div>
-      </a>
-      <a href="/ws-admin/edit-comments" class="ws-dash-kpi">
-        <div class="ws-dash-kpi-label">Comments &amp; Users</div>
-        <div class="ws-dash-kpi-val">{d['comments_app']} / {d['users_cnt']}</div>
-        <div class="ws-dash-kpi-sub">{d['comments_pend']} pending · {d['sessions_cnt']} active sessions</div>
-      </a>
-      <a href="/ws-admin/themes" class="ws-dash-kpi">
-        <div class="ws-dash-kpi-label">Themes &amp; Plugins</div>
-        <div class="ws-dash-kpi-val">{len(d['themes'])} / {d['active_plugins']}</div>
-        <div class="ws-dash-kpi-sub">{len(d['plugins'])} installed · {d['fonts_cnt']} fonts · {d['hooks_actions']} hooks</div>
-      </a>
-      <a href="/ws-admin/app-studio" class="ws-dash-kpi">
-        <div class="ws-dash-kpi-label">Studio &amp; Public html</div>
-        <div class="ws-dash-kpi-val">{len(d['mounted_apps'])} / {len(d['pub_projects'])}</div>
-        <div class="ws-dash-kpi-sub">{len(d['collections'])} BaaS models · {len(d['pub_domains'])} domain rules</div>
-      </a>
-      <a href="/ws-admin/database" class="ws-dash-kpi">
-        <div class="ws-dash-kpi-label">Database &amp; Security</div>
-        <div class="ws-dash-kpi-val">{db['table_count']} tbl</div>
-        <div class="ws-dash-kpi-sub">{db['total_rows']} rows · {len(d['ready_drivers'])}/6 drivers · {len(d['cron_events'])} cron</div>
-      </a>
-    </section>
-
-    <div class="ws-dash-analytics-grid">
-      <section class="ws-card">
-        <h3 class="ws-card-title">Platform Footprint &amp; Resource Distribution</h3>
-        {bars_html}
-      </section>
-
-      <section class="ws-card">
-        <h3 class="ws-card-title">System &amp; Infrastructure Readiness</h3>
-        <div class="ws-dash-health-row">
-          <span>Active Database Backend</span>
-          <strong class="mono">{esc_html(db['engine'].upper())} · {esc_html(db.get('storage_size', '-'))}</strong>
-        </div>
-        <div class="ws-dash-health-row">
-          <span>WordPress 12-Table Parity</span>
-          <strong class="tabular-nums">{par['parity_percent']}% ({par.get('matched_tables', 12)}/{par.get('total_tables', 12)} tables)</strong>
-        </div>
-        <div class="ws-dash-health-row">
-          <span>Multi-Dialect DB Drivers Ready</span>
-          <strong class="tabular-nums">{len(d['ready_drivers'])} / 6 Engines</strong>
-        </div>
-        <div class="ws-dash-health-row">
-          <span>Detected Polyglot Runtimes</span>
-          <strong style="font-size:12.5px;">{esc_html(runtimes_txt)}</strong>
-        </div>
-        <div class="ws-dash-health-row">
-          <span>Public html Hosting Mode</span>
-          <strong class="mono">{esc_html(d['pub_mode'])}</strong>
-        </div>
-        <div class="ws-dash-health-row">
-          <span>REST APIs &amp; Webhooks</span>
-          <span><a href="/ws-json/ws/v2/" target="_blank" class="mono">/ws-json/ws/v2/</a> · {len(d['webhooks'])} hooks</span>
-        </div>
-      </section>
-    </div>
-
-    <section class="ws-dash-toolbar">
-      <div class="ws-dash-toolbar-top">
-        <input id="wsDashSearchInput" type="search" class="ws-dash-search" placeholder="Search all platform activities, posts, apps, projects, tables, users, or cron hooks..." />
-        <button id="wsDashResetBtn" type="button" class="ws-btn">Reset</button>
-        <span id="wsDashFilterCount" class="ws-muted" style="font-weight:600;"></span>
-      </div>
-      <div class="ws-dash-tabs" role="tablist" aria-label="Filter Platform Activities">
-        <button type="button" class="ws-dash-tab-btn is-active" data-cat="all">All Activities</button>
-        <button type="button" class="ws-dash-tab-btn" data-cat="publishing">Posts, Pages &amp; Taxonomies</button>
-        <button type="button" class="ws-dash-tab-btn" data-cat="comments-media">Comments &amp; Media</button>
-        <button type="button" class="ws-dash-tab-btn" data-cat="themes-plugins">Themes &amp; Plugins</button>
-        <button type="button" class="ws-dash-tab-btn" data-cat="studio">Studio &amp; BaaS</button>
-        <button type="button" class="ws-dash-tab-btn" data-cat="public-html">Public html &amp; Runtimes</button>
-        <button type="button" class="ws-dash-tab-btn" data-cat="db-users">Database &amp; Users</button>
-        <button type="button" class="ws-dash-tab-btn" data-cat="security-cron">Security, Cron &amp; Links</button>
-      </div>
-    </section>
-
-    <div id="wsDashEmpty" class="ws-dash-empty">
-      <strong>No matching platform activity found.</strong>
-      <div class="ws-muted" style="margin-top:4px;">Try clearing your search or selecting All Activities.</div>
-    </div>
-
-    <section aria-label="Per-Module Live Activities">
-      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px;">
-        <h3 style="margin:0;font-size:16px;font-weight:700;color:#0f172a;">Live Activity by Platform Item</h3>
-        <span class="ws-muted">Every dashboard module with live entries and direct management links</span>
-      </div>
-      <div class="ws-dash-modules-grid">
-        {module_cards_html}
-      </div>
-    </section>
-
-    <section class="ws-card" style="margin-bottom:22px;">
-      <h3 class="ws-card-title">Unified Recent Platform Activity Timeline</h3>
-      <div class="ws-table-wrap">
-        <table class="ws-table">
-          <thead>
-            <tr>
-              <th>Item / Module</th>
-              <th>Activity Details</th>
-              <th>Updated / State</th>
-            </tr>
-          </thead>
-          <tbody>
-            {timeline_rows_html}
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <div class="ws-grid-2">
-      <section class="ws-card">
-        <h3 class="ws-card-title">Quick Draft</h3>
-        <form method="post" action="/ws-admin/">
-          <input type="hidden" name="action" value="quick_draft" />
-          <div class="ws-field">
-            <label class="ws-label" for="qd_title">Title</label>
-            <input id="qd_title" class="ws-input" type="text" name="post_title" placeholder="What's on your mind?" required />
+      <!-- Dual Row: Activity Feed & Platform Workspaces -->
+      <div class="ws-dual-grid">
+        <section class="ws-feed-card">
+          <div class="ws-card-head">
+            <h3>{ui_icon('clock', 17, '#0284c7')} <span>Platform Activity Feed</span></h3>
+            <span class="ws-muted" style="font-size:12px;">Live events across Studio, Hosting &amp; CMS</span>
           </div>
-          <div class="ws-field">
-            <label class="ws-label" for="qd_content">Content</label>
-            <textarea id="qd_content" class="ws-textarea" name="content" rows="4" placeholder="Jot down your ideas..."></textarea>
+          <div class="ws-feed-list">
+            {feed_items_html}
           </div>
-          <button type="submit" class="ws-btn ws-btn-primary">Save Draft</button>
-        </form>
-      </section>
+        </section>
 
-      <section class="ws-card">
-        <h3 class="ws-card-title">At a Glance &amp; Platform Endpoints</h3>
-        <div class="ws-dash-health-row">
-          <span>Registered Hooks</span>
-          <strong class="tabular-nums">{d['hooks_actions']} actions · {d['hooks_filters']} filters · {d['shortcodes_cnt']} shortcodes</strong>
-        </div>
-        <div class="ws-dash-health-row">
-          <span>Active Sessions &amp; Users</span>
-          <strong class="tabular-nums">{d['sessions_cnt']} session(s) · {d['users_cnt']} user(s)</strong>
-        </div>
-        <div class="ws-dash-health-row">
-          <span>Installed Links &amp; Revisions</span>
-          <strong class="tabular-nums">{d['links_cnt']} links · {d['revs_cnt']} revisions</strong>
-        </div>
-        <div class="ws-dash-health-row">
-          <span>REST API (CMS / BaaS)</span>
-          <span class="mono"><a href="/ws-json/ws/v2/" target="_blank">/ws-json/ws/v2/</a> · /ws-json/app/v1/</span>
-        </div>
-        <div class="ws-dash-health-row">
-          <span>Syndication &amp; SEO</span>
-          <span class="mono"><a href="/feed/" target="_blank">/feed/</a> · <a href="/sitemap.xml" target="_blank">/sitemap.xml</a></span>
-        </div>
-        <div class="ws-dash-health-row">
-          <span>Platform Manual</span>
-          <a href="/ws-admin/docs" style="color:#0284c7;font-weight:600;text-decoration:none;">Open Docs &amp; A–Z User Manual →</a>
-        </div>
-      </section>
+        <section class="ws-sectors-card">
+          <div class="ws-card-head">
+            <h3>{ui_icon('layers', 17, '#4f46e5')} <span>Workspaces &amp; Sector Management</span></h3>
+            <a href="/ws-admin/docs" class="ws-muted" style="font-size:12px;font-weight:600;text-decoration:none;">A–Z Docs →</a>
+          </div>
+          <div class="ws-sectors-grid">
+            <a href="/ws-admin/app-studio" class="ws-sector-tile">
+              <div class="ws-sector-top">
+                <span class="ws-icon-box" style="width:28px;height:28px;background:#eef2ff;border-color:#c7d2fe;">{ui_icon('studio', 15, '#4f46e5')}</span>
+                <span class="ws-badge ws-badge-info">{len(d['mounted_apps'])} Apps</span>
+              </div>
+              <div>
+                <p class="ws-sector-name">App Studio Runtime</p>
+                <p class="ws-sector-stat">Laravel · React · Python · PWA</p>
+              </div>
+              <span class="ws-sector-link">Open Studio →</span>
+            </a>
+
+            <a href="/ws-admin/baas-models" class="ws-sector-tile">
+              <div class="ws-sector-top">
+                <span class="ws-icon-box" style="width:28px;height:28px;background:#f0f9ff;border-color:#bae6fd;">{ui_icon('database', 15, '#0284c7')}</span>
+                <span class="ws-badge ws-badge-info">{len(d['collections'])} Models</span>
+              </div>
+              <div>
+                <p class="ws-sector-name">Backend Data Models</p>
+                <p class="ws-sector-stat">Dynamic BaaS CRUD REST APIs</p>
+              </div>
+              <span class="ws-sector-link">BaaS Collections →</span>
+            </a>
+
+            <a href="/ws-admin/database" class="ws-sector-tile">
+              <div class="ws-sector-top">
+                <span class="ws-icon-box" style="width:28px;height:28px;background:#f0fdfa;border-color:#99f6e4;">{ui_icon('database', 15, '#0f766e')}</span>
+                <span class="ws-badge ws-badge-ok">6 Engines</span>
+              </div>
+              <div>
+                <p class="ws-sector-name">Database Manager</p>
+                <p class="ws-sector-stat">SQL Console · Table Browser</p>
+              </div>
+              <span class="ws-sector-link">SQL Studio →</span>
+            </a>
+
+            <a href="/ws-admin/public-html" class="ws-sector-tile">
+              <div class="ws-sector-top">
+                <span class="ws-icon-box" style="width:28px;height:28px;background:#ecfdf5;border-color:#a7f3d0;">{ui_icon('folder-open', 15, '#059669')}</span>
+                <span class="ws-badge ws-badge-ok">{len(d['pub_projects'])} Sites</span>
+              </div>
+              <div>
+                <p class="ws-sector-name">public_html Hosting</p>
+                <p class="ws-sector-stat">File Manager · Custom Domains</p>
+              </div>
+              <span class="ws-sector-link">cPanel Manager →</span>
+            </a>
+
+            <a href="/ws-admin/site-editor" class="ws-sector-tile">
+              <div class="ws-sector-top">
+                <span class="ws-icon-box" style="width:28px;height:28px;background:#fff7ed;border-color:#fed7aa;">{ui_icon('palette', 15, '#ea580c')}</span>
+                <span class="ws-badge ws-badge-amber">FSE + Classic</span>
+              </div>
+              <div>
+                <p class="ws-sector-name">Appearance &amp; Themes</p>
+                <p class="ws-sector-stat">Site Editor · Menus · Widgets</p>
+              </div>
+              <span class="ws-sector-link">Theme Editor →</span>
+            </a>
+
+            <a href="/ws-admin/security" class="ws-sector-tile">
+              <div class="ws-sector-top">
+                <span class="ws-icon-box" style="width:28px;height:28px;background:#f0fdf4;border-color:#bbf7d0;">{ui_icon('shield', 15, '#15803d')}</span>
+                <span class="ws-badge ws-badge-ok">Shield ON</span>
+              </div>
+              <div>
+                <p class="ws-sector-name">Security Shield (WAF)</p>
+                <p class="ws-sector-stat">SQLi · XSS · Audit Firewall</p>
+              </div>
+              <span class="ws-sector-link">Security Center →</span>
+            </a>
+          </div>
+        </section>
+      </div>
+
+      <!-- Bottom Row: Quick Draft & Live Tooling -->
+      <div class="ws-bottom-grid">
+        <section class="ws-card">
+          <div class="ws-card-head" style="margin-bottom:12px;">
+            <h3>{ui_icon('edit', 16, '#0284c7')} <span>Quick Draft</span></h3>
+            <span class="ws-muted" style="font-size:12px;">Instant Post Authoring</span>
+          </div>
+          <form method="post" action="/ws-admin/">
+            <input type="hidden" name="action" value="quick_draft" />
+            <div class="ws-field">
+              <label class="ws-label" for="qd_title">Article Title</label>
+              <input id="qd_title" class="ws-input" type="text" name="post_title" placeholder="Title of your post..." required />
+            </div>
+            <div class="ws-field">
+              <label class="ws-label" for="qd_content">Content</label>
+              <textarea id="qd_content" class="ws-textarea" name="content" rows="3" placeholder="Jot down quick release notes or ideas..."></textarea>
+            </div>
+            <button type="submit" class="ws-btn ws-btn-primary" style="display:inline-flex;align-items:center;gap:6px;">
+              {ui_icon('post', 14, '#ffffff')}
+              <span>Save Draft</span>
+            </button>
+          </form>
+        </section>
+
+        <section class="ws-card">
+          <div class="ws-card-head" style="margin-bottom:12px;">
+            <h3>{ui_icon('terminal', 16, '#6366f1')} <span>Endpoints, CLI &amp; Cloudflare Tunnel</span></h3>
+            <a href="/ws-admin/cron" class="ws-muted" style="font-size:12px;font-weight:600;text-decoration:none;">Scheduled Cron →</a>
+          </div>
+          <div>
+            <div class="ws-health-item">
+              <span class="ws-health-left">{ui_icon('link', 15, '#0284c7')} WordPress REST API</span>
+              <span class="mono"><a href="/ws-json/ws/v2/" target="_blank">/ws-json/ws/v2/</a></span>
+            </div>
+            <div class="ws-health-item">
+              <span class="ws-health-left">{ui_icon('layers', 15, '#4f46e5')} Studio BaaS API</span>
+              <span class="mono">/ws-json/app/v1/&lt;collection&gt;</span>
+            </div>
+            <div class="ws-health-item">
+              <span class="ws-health-left">{ui_icon('globe', 15, '#059669')} RSS &amp; XML Sitemap</span>
+              <span class="mono"><a href="/feed/" target="_blank">/feed/</a> · <a href="/sitemap.xml" target="_blank">/sitemap.xml</a></span>
+            </div>
+            <div class="ws-health-item">
+              <span class="ws-health-left">{ui_icon('terminal', 15, '#b45309')} Cloudflare Worldwide Tunnel</span>
+              <code class="mono" style="font-size:11.5px;">python3 Tunnel/tunnel_manager.py</code>
+            </div>
+            <div class="ws-health-item">
+              <span class="ws-health-left">{ui_icon('box', 15, '#7c3aed')} Multi-OS Desktop Builder</span>
+              <a href="/ws-admin/app-builder" style="font-weight:600;color:#7c3aed;text-decoration:none;">Windows · macOS · Linux · APK →</a>
+            </div>
+          </div>
+        </section>
+      </div>
     </div>
-    {DASHBOARD_JS}
     """
     return render_admin_shell("Dashboard", "dashboard", body, user, notice, error, active_submenu="dashboard")

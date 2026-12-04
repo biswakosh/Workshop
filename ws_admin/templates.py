@@ -255,7 +255,7 @@ def render_admin_shell(
     if has_core_update and active_submenu != "updates":
         notice_html += (
             f'<div class="ws-notice ws-notice-info" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">'
-            f'<span>New Workshop CMS update <strong>v{esc_html(latest_core_ver)}</strong> is available on GitHub.</span>'
+            f'<span>New Workshop update <strong>v{esc_html(latest_core_ver)}</strong> is available on GitHub.</span>'
             f'<a href="/ws-admin/update-core" style="font-weight:700;color:#92400e;text-decoration:underline;">Review &amp; Install Update &rarr;</a>'
             f'</div>'
         )
@@ -270,17 +270,17 @@ def render_admin_shell(
             ("site-health", "Site Health", "/ws-admin/site-health"),
         ]),
         ("app-studio", "Studio", "/ws-admin/app-studio", [
-            ("app-studio", "App Runtime (Laravel / Py)", "/ws-admin/app-studio"),
+            ("app-studio", "Apps & Runtime", "/ws-admin/app-studio"),
             ("baas-models", "Backend Data Models", "/ws-admin/baas-models"),
             ("project-dbs", "Project Databases", "/ws-admin/database?tab=projects&ctx=studio"),
-            ("app-builder", "Desktop & OS Builder", "/ws-admin/app-builder"),
+            ("app-builder", "Multi-OS & APK Builder", "/ws-admin/app-builder"),
             ("api-keys", "API Keys & Webhooks", "/ws-admin/api-keys"),
         ]),
         ("public-html", "Public html", "/ws-admin/public-html", [
             ("files", "File Manager", "/ws-admin/public-html"),
             ("runtime", "Backend & Runtimes", "/ws-admin/public-html?tab=runtime"),
             ("pub-dbs", "Project Databases", "/ws-admin/database?tab=projects&ctx=public-html"),
-            ("settings", "cPanel & Domain Settings", "/ws-admin/public-html?tab=settings"),
+            ("settings", "cPanel & Domains", "/ws-admin/public-html?tab=settings"),
         ]),
         ("posts", "Posts", "/ws-admin/edit", [
             ("all-posts", "All Posts", "/ws-admin/edit"),
@@ -348,12 +348,28 @@ def render_admin_shell(
 
     update_dot = '<span class="ws-update-count" title="New update available">1</span>' if has_core_update else ""
 
+    section_breaks = {
+        "dashboard": "Workspace",
+        "posts": "Content",
+        "appearance": "Platform",
+    }
+    caret_svg = (
+        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+        '<polyline points="9 6 15 12 9 18"/></svg>'
+    )
+
     sidebar_items = []
     for key, label, href, subs in nav_groups:
+        if key in section_breaks:
+            sidebar_items.append(
+                f'<div class="ws-nav-section">{esc_html(section_breaks[key])}</div>'
+            )
         is_active = active_menu == key
         icon_svg = _nav_icon_svg(key)
         sub_html = ""
         flyout_subs_html = ""
+        caret_html = ""
         top_badge = update_dot if (key == "settings" and has_core_update) else ""
         if subs:
             flyout_links = "".join(
@@ -361,12 +377,15 @@ def render_admin_shell(
                 for skey, slabel, shref in subs
             )
             flyout_subs_html = f'<div class="ws-flyout-subs">{flyout_links}</div>'
-            if is_active:
-                sub_links = "".join(
-                    f'<a href="{esc_url(shref)}" class="ws-subnav-link {"is-current" if active_submenu == skey else ""}">{_subnav_icon_svg(skey)}<span>{esc_html(slabel)}</span>{update_dot if skey == "updates" else ""}</a>'
-                    for skey, slabel, shref in subs
-                )
-                sub_html = f'<div class="ws-subnav">{sub_links}</div>'
+            sub_links = "".join(
+                f'<a href="{esc_url(shref)}" class="ws-subnav-link {"is-current" if (is_active and active_submenu == skey) else ""}">{_subnav_icon_svg(skey)}<span style="overflow:hidden;text-overflow:ellipsis;">{esc_html(slabel)}</span>{update_dot if skey == "updates" else ""}</a>'
+                for skey, slabel, shref in subs
+            )
+            sub_html = f'<div class="ws-subnav" id="ws_sub_{esc_attr(key)}"><div class="ws-subnav-inner">{sub_links}</div></div>'
+            caret_html = (
+                f'<button type="button" class="ws-nav-caret" onclick="wsToggleNavGroup(event, \'{esc_attr(key)}\')" '
+                f'aria-label="Toggle {esc_attr(label)} submenu" aria-expanded="{"true" if is_active else "false"}">{caret_svg}</button>'
+            )
         flyout_html = (
             f'<div class="ws-flyout" role="menu">'
             f'<a href="{esc_url(href)}" class="ws-flyout-title">{esc_html(label)}{top_badge}</a>'
@@ -374,10 +393,13 @@ def render_admin_shell(
             f'</div>'
         )
         sidebar_items.append(
-            f'<div class="ws-nav-group">'
+            f'<div class="ws-nav-group {"is-open" if is_active else ""} {"is-active-group" if is_active else ""}" data-nav-key="{esc_attr(key)}">'
+            f'<div class="ws-nav-row">'
             f'<a href="{esc_url(href)}" class="ws-nav-link {"is-active" if is_active else ""}" title="{esc_attr(label)}" aria-label="{esc_attr(label)}">'
             f'{icon_svg}<span class="ws-nav-label">{esc_html(label)}</span>{top_badge}'
             f'</a>'
+            f'{caret_html}'
+            f'</div>'
             f'{flyout_html}'
             f'{sub_html}'
             f'</div>'
@@ -400,9 +422,11 @@ def render_admin_shell(
   <link rel="icon" type="image/png" href="/public/assets/aistudio/workshop_ms_8a71a585.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" /></noscript>
   <script>
     (function() {{
+      document.documentElement.classList.add("ws-no-anim");
       try {{
         var saved = localStorage.getItem("ws_sidebar_collapsed");
         if (saved !== "0") {{
@@ -473,6 +497,13 @@ def render_admin_shell(
       display: flex;
       min-height: calc(100vh - 48px);
     }}
+    html.ws-no-anim .ws-sidebar,
+    html.ws-no-anim .ws-subnav,
+    html.ws-no-anim .ws-nav-caret,
+    html.ws-no-anim .ws-nav-link,
+    html.ws-no-anim .ws-flyout {{
+      transition: none !important;
+    }}
     .ws-sidebar {{
       width: 242px;
       flex-shrink: 0;
@@ -486,7 +517,6 @@ def render_admin_shell(
       height: calc(100vh - 48px);
       max-height: calc(100vh - 48px);
       box-sizing: border-box;
-      transition: width 180ms ease;
       z-index: 50;
       border-right: 1px solid rgba(255, 255, 255, 0.06);
     }}
@@ -495,6 +525,7 @@ def render_admin_shell(
       min-height: 0;
       overflow-y: auto;
       overflow-x: hidden;
+      overscroll-behavior: contain;
       -webkit-overflow-scrolling: touch;
       padding: 12px 10px 16px;
       display: flex;
@@ -502,6 +533,7 @@ def render_admin_shell(
       gap: 4px;
       scrollbar-width: thin;
       scrollbar-color: rgba(255,255,255,0.2) transparent;
+      will-change: scroll-position;
     }}
     .ws-sidebar-nav::-webkit-scrollbar {{
       width: 5px;
@@ -510,9 +542,31 @@ def render_admin_shell(
       background: rgba(255,255,255,0.2);
       border-radius: 4px;
     }}
+    .ws-nav-section {{
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #64748b;
+      padding: 10px 10px 3px;
+      margin-top: 2px;
+      white-space: nowrap;
+    }}
+    .ws-nav-section:first-child {{
+      padding-top: 2px;
+      margin-top: 0;
+    }}
     .ws-nav-group {{ position: relative; }}
+    .ws-nav-row {{
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }}
     .ws-nav-link {{
       position: relative;
+      flex: 1 1 auto;
+      min-width: 0;
       display: flex;
       align-items: center;
       gap: 10px;
@@ -523,7 +577,33 @@ def render_admin_shell(
       font-weight: 500;
       font-size: 13.5px;
       white-space: nowrap;
-      transition: background 140ms ease, color 140ms ease, transform 140ms ease;
+      transition: background-color 120ms ease-out, color 120ms ease-out;
+    }}
+    .ws-nav-label {{
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }}
+    .ws-nav-caret {{
+      flex-shrink: 0;
+      width: 28px;
+      height: 30px;
+      border: none;
+      background: transparent;
+      color: #94a3b8;
+      border-radius: 7px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background-color 120ms ease-out, color 120ms ease-out, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    }}
+    .ws-nav-caret:hover {{
+      background: rgba(255,255,255,0.09);
+      color: #ffffff;
+    }}
+    .ws-nav-group.is-open > .ws-nav-row .ws-nav-caret {{
+      transform: rotate(90deg);
+      color: #e2e8f0;
     }}
     .ws-nav-icon-badge {{
       width: 30px;
@@ -535,44 +615,59 @@ def render_admin_shell(
       flex-shrink: 0;
       background: rgba(255,255,255,0.07);
       border: 1px solid rgba(255,255,255,0.11);
-      box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), 0 2px 6px rgba(0,0,0,0.2);
-      transition: transform 140ms ease, background 140ms ease, border-color 140ms ease;
+      transition: background-color 120ms ease-out, border-color 120ms ease-out;
     }}
     .ws-nav-icon {{
       flex-shrink: 0;
-      filter: drop-shadow(0 1px 2px rgba(0,0,0,0.35));
     }}
     .ws-nav-link:hover {{ background: var(--ws-sidebar-hover); color: #fff; }}
     .ws-nav-link:hover .ws-nav-icon-badge {{
-      transform: scale(1.06);
       background: rgba(255,255,255,0.13);
-      border-color: rgba(255,255,255,0.24);
+      border-color: rgba(255,255,255,0.22);
     }}
-    .ws-nav-link.is-active {{ background: var(--ws-accent); color: #fff; font-weight: 600; box-shadow: 0 3px 12px rgba(0,0,0,0.25); }}
+    .ws-nav-link.is-active {{ background: var(--ws-accent); color: #fff; font-weight: 600; }}
     .ws-nav-link.is-active .ws-nav-icon-badge {{
       background: rgba(15,23,42,0.45);
-      border-color: rgba(255,255,255,0.28);
+      border-color: rgba(255,255,255,0.26);
     }}
     .ws-subnav {{
-      padding: 4px 0 6px 26px;
+      display: grid;
+      grid-template-rows: 0fr;
+      opacity: 0;
+      margin: 0 4px 0 14px;
+      padding: 0;
+      border: none;
+      pointer-events: none;
+      transition: grid-template-rows 190ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease-out, margin 190ms cubic-bezier(0.22, 1, 0.36, 1);
+    }}
+    .ws-subnav-inner {{
+      overflow: hidden;
+      min-height: 0;
       display: flex;
       flex-direction: column;
       gap: 2px;
+    }}
+    .ws-nav-group.is-open > .ws-subnav {{
+      grid-template-rows: 1fr;
+      opacity: 1;
+      margin: 4px 4px 6px 14px;
+      pointer-events: auto;
     }}
     .ws-subnav-link {{
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 5px 10px;
-      border-radius: 6px;
+      padding: 6px 10px;
+      border-radius: 7px;
       color: #cbd5e1;
       text-decoration: none;
       font-size: 12.5px;
+      white-space: nowrap;
+      transition: background-color 120ms ease-out, color 120ms ease-out;
     }}
     .ws-subnav-icon {{
       flex-shrink: 0;
       opacity: 0.92;
-      transition: transform 140ms ease, opacity 140ms ease;
     }}
     .ws-update-count {{
       margin-left: auto;
@@ -601,18 +696,16 @@ def render_admin_shell(
     }}
     .ws-subnav-link:hover .ws-subnav-icon, .ws-flyout-link:hover .ws-subnav-icon {{
       opacity: 1;
-      transform: scale(1.08);
     }}
-    .ws-subnav-link:hover {{ color: #fff; background: rgba(255,255,255,0.06); }}
-    .ws-subnav-link.is-current {{ color: var(--ws-subactive); font-weight: 600; background: rgba(255,255,255,0.05); }}
+    .ws-subnav-link:hover {{ color: #fff; background: rgba(255,255,255,0.09); }}
+    .ws-subnav-link.is-current {{ color: var(--ws-subactive); font-weight: 600; background: rgba(255,255,255,0.09); }}
     .ws-sidebar-footer {{
       flex-shrink: 0;
       margin-top: auto;
       padding: 10px 10px 12px;
-      border-top: 1px solid rgba(255,255,255,0.1);
+      border-top: 1px solid rgba(255,255,255,0.08);
       background: var(--ws-sidebar);
       z-index: 60;
-      box-shadow: 0 -4px 12px rgba(0,0,0,0.24);
     }}
     .ws-sidebar-collapse-btn {{
       width: 100%;
@@ -629,30 +722,34 @@ def render_admin_shell(
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
-      transition: background 140ms ease, transform 140ms ease, border-color 140ms ease;
+      transition: background-color 120ms ease-out, border-color 120ms ease-out;
     }}
-    .ws-sidebar-collapse-btn:hover {{ background: var(--ws-sidebar-hover); transform: translateY(-1px); border-color: rgba(255,255,255,0.25); }}
+    .ws-sidebar-collapse-btn:hover {{ background: var(--ws-sidebar-hover); border-color: rgba(255,255,255,0.25); }}
     /* Floating hover menu/tooltip (only used when sidebar is minimized to icons) */
     .ws-flyout {{
-      display: none;
-      position: absolute;
-      left: calc(100% + 10px);
-      top: 0;
-      min-width: 196px;
+      position: fixed;
+      left: 66px;
+      top: 56px;
+      min-width: 204px;
       background: var(--ws-sidebar);
       border: 1px solid rgba(255,255,255,0.16);
       border-radius: 10px;
       padding: 6px;
-      box-shadow: 0 14px 30px rgba(15, 23, 42, 0.38);
-      z-index: 120;
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.36);
+      z-index: 150;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform: translateX(-4px);
+      transition: opacity 130ms ease-out, transform 130ms ease-out, visibility 130ms step-end;
     }}
     .ws-flyout::before {{
       content: "";
       position: absolute;
-      left: -14px;
-      top: 0;
-      width: 14px;
-      height: 100%;
+      left: -28px;
+      top: -8px;
+      width: 28px;
+      height: calc(100% + 16px);
     }}
     .ws-flyout-title {{
       display: block;
@@ -666,8 +763,7 @@ def render_admin_shell(
     .ws-flyout-title:hover {{ background: var(--ws-sidebar-hover); }}
     .ws-flyout-subs {{
       margin-top: 4px;
-      padding-top: 4px;
-      border-top: 1px solid rgba(255,255,255,0.1);
+      padding-top: 2px;
       display: flex;
       flex-direction: column;
       gap: 2px;
@@ -682,9 +778,10 @@ def render_admin_shell(
       text-decoration: none;
       font-size: 12.5px;
       white-space: nowrap;
+      transition: background-color 110ms ease-out, color 110ms ease-out;
     }}
     .ws-flyout-link:hover {{ background: var(--ws-sidebar-hover); color: #ffffff; }}
-    .ws-flyout-link.is-current {{ color: var(--ws-subactive); font-weight: 600; background: rgba(255,255,255,0.05); }}
+    .ws-flyout-link.is-current {{ color: var(--ws-subactive); font-weight: 600; background: rgba(255,255,255,0.06); }}
 
     /* Minimized Floating-Icons Sidebar Mode */
     html.ws-sidebar-collapsed .ws-sidebar {{
@@ -702,7 +799,11 @@ def render_admin_shell(
       display: flex;
       justify-content: center;
     }}
+    html.ws-sidebar-collapsed .ws-nav-row {{
+      justify-content: center;
+    }}
     html.ws-sidebar-collapsed .ws-nav-link {{
+      flex: 0 0 auto;
       width: 44px;
       height: 44px;
       padding: 0;
@@ -716,27 +817,29 @@ def render_admin_shell(
       border-radius: 10px;
     }}
     html.ws-sidebar-collapsed .ws-nav-link:hover {{
-      transform: translateY(-2px);
       background: var(--ws-sidebar-hover);
-      box-shadow: 0 6px 16px rgba(0,0,0,0.28);
     }}
     html.ws-sidebar-collapsed .ws-nav-link.is-active {{
       background: var(--ws-accent);
-      box-shadow: 0 4px 14px rgba(0,0,0,0.32);
     }}
     html.ws-sidebar-collapsed .ws-nav-label,
+    html.ws-sidebar-collapsed .ws-nav-caret,
+    html.ws-sidebar-collapsed .ws-nav-section,
     html.ws-sidebar-collapsed .ws-subnav,
+    html.ws-sidebar-collapsed .ws-nav-group.is-open > .ws-subnav,
     html.ws-sidebar-collapsed .ws-collapse-label {{
       display: none;
     }}
-    html.ws-sidebar-collapsed .ws-flyout {{
-      position: fixed;
-      left: 74px;
-      display: none;
-      z-index: 150;
+    html:not(.ws-sidebar-collapsed) .ws-flyout {{
+      display: none !important;
     }}
-    html.ws-sidebar-collapsed .ws-nav-group:hover > .ws-flyout {{
-      display: block;
+    html.ws-sidebar-collapsed .ws-nav-group:hover > .ws-flyout,
+    html.ws-sidebar-collapsed .ws-nav-group:focus-within > .ws-flyout {{
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: translateX(0);
+      transition: opacity 130ms ease-out, transform 130ms ease-out, visibility 0s linear;
     }}
     html.ws-sidebar-collapsed .ws-sidebar-footer {{
       width: 100%;
@@ -745,7 +848,6 @@ def render_admin_shell(
       justify-content: center;
       background: var(--ws-sidebar);
       box-sizing: border-box;
-      box-shadow: 0 -4px 12px rgba(0,0,0,0.24);
     }}
     html.ws-sidebar-collapsed .ws-sidebar-collapse-btn {{
       width: 44px;
@@ -755,19 +857,17 @@ def render_admin_shell(
       border-radius: 12px;
       background: rgba(255,255,255,0.08);
       border: 1px solid rgba(255,255,255,0.16);
-      box-shadow: 0 2px 8px rgba(0,0,0,0.2);
     }}
     html.ws-sidebar-collapsed .ws-sidebar-collapse-btn:hover {{
       background: var(--ws-sidebar-hover);
-      transform: scale(1.06);
       border-color: rgba(255,255,255,0.3);
     }}
 
     .ws-main {{
       flex: 1;
       min-width: 0;
-      padding: 28px 32px 48px;
-      max-width: 1360px;
+      padding: 26px 32px 48px;
+      max-width: 1440px;
     }}
     .ws-page-header {{
       display: flex;
@@ -778,14 +878,17 @@ def render_admin_shell(
       margin-bottom: 22px;
     }}
     .ws-page-title {{
-      font-size: 24px;
+      font-size: 23px;
       font-weight: 700;
       margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 10px;
     }}
     .ws-card {{
       background: var(--ws-surface);
       border: 1px solid var(--ws-border);
-      border-radius: 8px;
+      border-radius: 10px;
       padding: 20px 22px;
     }}
     .ws-card-title {{
@@ -794,7 +897,33 @@ def render_admin_shell(
       margin: 0 0 14px;
       padding-bottom: 10px;
       border-bottom: 1px solid var(--ws-border);
+      display: flex;
+      align-items: center;
+      gap: 8px;
     }}
+    .ws-icon-box {{
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+    }}
+    .ws-status-label {{
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }}
+    .ws-status-ok {{ color: #15803d; }}
+    .ws-status-info {{ color: #0369a1; }}
+    .ws-status-warn {{ color: #b45309; }}
+    .ws-status-muted {{ color: #64748b; }}
     .ws-grid-2 {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }}
     .ws-grid-3 {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; }}
     .ws-grid-4 {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }}
@@ -814,7 +943,7 @@ def render_admin_shell(
       cursor: pointer;
       text-decoration: none;
       white-space: nowrap;
-      transition: background 140ms ease, border-color 140ms ease;
+      transition: background 140ms ease, border-color 140ms ease, transform 140ms ease;
     }}
     .ws-btn:hover {{ background: #f1f5f9; border-color: #cbd5e1; }}
     .ws-btn-primary {{
@@ -905,8 +1034,12 @@ def render_admin_shell(
       background: #e2e8f0;
       border-radius: 8px;
       margin-bottom: 16px;
+      flex-wrap: wrap;
     }}
     .ws-tab {{
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       padding: 6px 12px;
       border-radius: 6px;
       font-size: 13px;
@@ -915,7 +1048,92 @@ def render_admin_shell(
       text-decoration: none;
       white-space: nowrap;
     }}
-    .ws-tab.is-active {{ background: #fff; color: var(--ws-ink); font-weight: 600; }}
+    .ws-tab.is-active {{ background: #fff; color: var(--ws-ink); font-weight: 600; box-shadow: 0 1px 2px rgba(15,23,42,0.06); }}
+    .ws-segmented {{
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      background: #f1f5f9;
+      border: 1px solid var(--ws-border);
+      border-radius: 8px;
+      flex-wrap: wrap;
+    }}
+    .ws-seg-btn {{
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: none;
+      background: transparent;
+      color: #475569;
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
+    }}
+    .ws-seg-btn:hover {{ color: #0f172a; }}
+    .ws-seg-btn.is-active {{
+      background: #ffffff;
+      color: #0f172a;
+      box-shadow: 0 1px 2px rgba(15,23,42,0.08);
+    }}
+    .ws-action-menu {{
+      position: relative;
+      display: inline-block;
+    }}
+    .ws-action-menu > summary {{
+      list-style: none;
+    }}
+    .ws-action-menu > summary::-webkit-details-marker {{
+      display: none;
+    }}
+    .ws-action-dropdown {{
+      position: absolute;
+      right: 0;
+      top: calc(100% + 6px);
+      min-width: 190px;
+      background: #ffffff;
+      border: 1px solid var(--ws-border);
+      border-radius: 9px;
+      padding: 6px;
+      box-shadow: 0 12px 28px rgba(15,23,42,0.14);
+      z-index: 90;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }}
+    .ws-action-item {{
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      padding: 7px 10px;
+      border: none;
+      background: transparent;
+      border-radius: 6px;
+      color: #1e293b;
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      text-decoration: none;
+      text-align: left;
+      cursor: pointer;
+      white-space: nowrap;
+    }}
+    .ws-action-item:hover {{
+      background: #f1f5f9;
+      color: #0f172a;
+    }}
+    .ws-action-item.is-danger {{
+      color: #dc2626;
+    }}
+    .ws-action-item.is-danger:hover {{
+      background: #fef2f2;
+    }}
     .ws-notice {{
       padding: 11px 16px;
       border-radius: 6px;
@@ -928,7 +1146,7 @@ def render_admin_shell(
     .ws-notice-error {{ background: #fef2f2; border-color: #fecaca; color: #991b1b; }}
     .ws-notice-info {{ background: #fffbeb; border-color: #fde68a; color: #92400e; }}
     .ws-muted {{ color: var(--ws-muted); font-size: 12.5px; }}
-    @media (max-width: 820px) {{
+    @media (max-width: 680px) {{
       .ws-layout {{ flex-direction: column; }}
       .ws-sidebar, html.ws-sidebar-collapsed .ws-sidebar {{
         width: 100%; height: auto; position: static; flex-direction: row; overflow-x: auto; padding: 0;
@@ -939,24 +1157,40 @@ def render_admin_shell(
       html.ws-sidebar-collapsed .ws-nav-group {{ width: auto; }}
       html.ws-sidebar-collapsed .ws-nav-link {{ width: auto; padding: 8px 12px; height: auto; }}
       html.ws-sidebar-collapsed .ws-nav-label {{ display: inline; }}
-      .ws-subnav, .ws-flyout, html.ws-sidebar-collapsed .ws-nav-group:hover > .ws-flyout, .ws-sidebar-footer {{ display: none; }}
+      .ws-subnav, .ws-nav-caret, .ws-nav-section, .ws-flyout, html.ws-sidebar-collapsed .ws-nav-group:hover > .ws-flyout, .ws-sidebar-footer {{ display: none; }}
       .ws-main {{ padding: 18px 16px; }}
     }}
   </style>
 </head>
 <body>
   <header class="ws-topbar">
-    <div style="display:flex;align-items:center;gap:10px;">
+    <div style="display:flex;align-items:center;gap:8px;">
       <a href="/ws-admin/" style="display:flex;align-items:center;gap:9px;font-weight:700;font-family:'Plus Jakarta Sans',sans-serif;padding-left:2px;">
-        <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop" style="width:28px;height:28px;object-fit:contain;filter:drop-shadow(0 0 8px rgba(56,189,248,0.6));" />
+        <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop" style="width:26px;height:26px;object-fit:contain;filter:drop-shadow(0 0 8px rgba(56,189,248,0.6));" />
         <span style="font-size:15px;letter-spacing:-0.01em;">Workshop</span>
       </a>
-      <a href="/" target="_blank" rel="noopener">Visit Site ↗</a>
-      <a href="/ws-admin/post-new">+ New Post</a>
-      <a href="/ws-admin/site-editor">Site Editor</a>
+      <a href="/" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:5px;">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg>
+        <span>Visit Site</span>
+      </a>
+      <a href="/ws-admin/post-new" style="display:inline-flex;align-items:center;gap:5px;">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>New Post</span>
+      </a>
+      <a href="/ws-admin/app-studio" style="display:inline-flex;align-items:center;gap:5px;">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M9 9l3 3-3 3M13 15h3"/></svg>
+        <span>Studio</span>
+      </a>
+      <a href="/ws-admin/public-html" style="display:inline-flex;align-items:center;gap:5px;">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+        <span>Public html</span>
+      </a>
     </div>
     <div style="display:flex;align-items:center;gap:10px;">
-      <a href="/ws-admin/profile">Howdy, {esc_html(current_user.get('display_name', 'Admin'))}</a>
+      <a href="/ws-admin/profile" style="display:inline-flex;align-items:center;gap:6px;">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+        <span>{esc_html(current_user.get('display_name', 'Admin'))}</span>
+      </a>
       <a href="/ws-login?action=logout">Log Out</a>
     </div>
   </header>
@@ -972,6 +1206,50 @@ def render_admin_shell(
         </button>
       </div>
     </aside>
+    <script>
+      (function() {{
+        try {{
+          var saved = JSON.parse(localStorage.getItem('ws_nav_open_keys') || '{{}}');
+          Object.keys(saved).forEach(function(k) {{
+            var grp = document.querySelector('.ws-nav-group[data-nav-key="' + k + '"]');
+            if (!grp || grp.classList.contains('is-active-group')) return;
+            grp.classList.toggle('is-open', !!saved[k]);
+            var caret = grp.querySelector('.ws-nav-caret');
+            if (caret) caret.setAttribute('aria-expanded', saved[k] ? 'true' : 'false');
+          }});
+        }} catch (e) {{}}
+        var sid = {repr(current_user.get("_session_id", ""))};
+        if (sid) {{
+          try {{ sessionStorage.setItem("ws_sid", sid); }} catch (e) {{}}
+        }} else {{
+          try {{ sid = sessionStorage.getItem("ws_sid") || ""; }} catch (e) {{}}
+        }}
+        if (sid) {{
+          document.querySelectorAll('.ws-sidebar a[href^="/ws-admin"], .ws-sidebar a[href^="/wp-admin"], .ws-topbar a[href^="/ws-admin"], .ws-topbar a[href^="/wp-admin"]').forEach(function(a) {{
+            var href = a.getAttribute('href');
+            if (!href || href.indexOf('ws_sid=') !== -1) return;
+            a.setAttribute('href', href + (href.indexOf('?') === -1 ? '?' : '&') + 'ws_sid=' + encodeURIComponent(sid));
+          }});
+        }}
+        var navEl = document.querySelector('.ws-sidebar-nav');
+        if (navEl) {{
+          try {{
+            var sTop = parseInt(sessionStorage.getItem('ws_sidebar_scroll') || '0', 10);
+            if (!isNaN(sTop) && sTop > 0) navEl.scrollTop = sTop;
+          }} catch (e) {{}}
+          var saveScroll = function() {{
+            try {{ sessionStorage.setItem('ws_sidebar_scroll', String(navEl.scrollTop)); }} catch (e) {{}}
+          }};
+          navEl.addEventListener('click', saveScroll, {{ passive: true }});
+          window.addEventListener('pagehide', saveScroll, {{ passive: true }});
+        }}
+        requestAnimationFrame(function() {{
+          requestAnimationFrame(function() {{
+            document.documentElement.classList.remove('ws-no-anim');
+          }});
+        }});
+      }})();
+    </script>
     <main class="ws-main">
       {notice_html}
       {content_html}
@@ -988,13 +1266,35 @@ def render_admin_shell(
       }}
       try {{ localStorage.setItem("ws_sidebar_collapsed", willCollapse ? "1" : "0"); }} catch (e) {{}}
     }}
+    function wsToggleNavGroup(ev, key) {{
+      if (ev) {{ ev.preventDefault(); ev.stopPropagation(); }}
+      var grp = document.querySelector('.ws-nav-group[data-nav-key="' + key + '"]');
+      if (!grp) return;
+      var willOpen = !grp.classList.contains('is-open');
+      grp.classList.toggle('is-open', willOpen);
+      var btn = grp.querySelector('.ws-nav-caret');
+      if (btn) btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      try {{
+        var saved = JSON.parse(localStorage.getItem('ws_nav_open_keys') || '{{}}');
+        saved[key] = willOpen;
+        localStorage.setItem('ws_nav_open_keys', JSON.stringify(saved));
+      }} catch (e) {{}}
+    }}
+    (function() {{
+      document.addEventListener('click', function(e) {{
+        document.querySelectorAll('details.ws-action-menu[open]').forEach(function(det) {{
+          if (!det.contains(e.target)) det.removeAttribute('open');
+        }});
+      }});
+    }})();
     document.querySelectorAll('.ws-nav-group').forEach(function(grp) {{
       grp.addEventListener('mouseenter', function() {{
         if (!document.documentElement.classList.contains('ws-sidebar-collapsed')) return;
         var flyout = grp.querySelector('.ws-flyout');
         if (!flyout) return;
         var rect = grp.getBoundingClientRect();
-        var maxTop = window.innerHeight - (flyout.offsetHeight || 160) - 16;
+        var fh = flyout.offsetHeight || 160;
+        var maxTop = window.innerHeight - fh - 12;
         flyout.style.top = Math.max(52, Math.min(maxTop, rect.top)) + 'px';
       }});
     }});
@@ -1068,22 +1368,31 @@ def render_login_page(
         </form>
         """
     else:
+        quick_href = f"/ws-login?action=quick_admin&redirect_to={esc_attr(redirect_to)}"
         form_html = f"""
         <form method="post" action="/ws-login">
           <input type="hidden" name="redirect_to" value="{esc_attr(redirect_to)}" />
           <label for="user_login">Username or Email Address</label>
-          <input id="user_login" type="text" name="log" value="" placeholder="Username or Email" required autocomplete="username" />
+          <input id="user_login" type="text" name="log" value="" placeholder="admin" required autocomplete="username" />
           <label for="user_pass">Password</label>
-          <input id="user_pass" type="password" name="pwd" value="" placeholder="Password" required autocomplete="current-password" />
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:16px;">
-            <input id="rememberme" type="checkbox" name="rememberme" value="forever" style="margin:0;width:auto;" />
-            <label for="rememberme" style="margin:0;font-size:13px;font-weight:400;color:#475569;cursor:pointer;">Remember Me</label>
+          <div style="position:relative;margin-bottom:14px;">
+            <input id="user_pass" type="password" name="pwd" value="" placeholder="workshop2026" required autocomplete="current-password" style="margin-bottom:0;padding-right:54px;" />
+            <button type="button" onclick="var p=document.getElementById('user_pass');if(p.type==='password'){{p.type='text';this.textContent='Hide';}}else{{p.type='password';this.textContent='Show';}}" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);border:none;background:transparent;color:#64748b;font-size:12px;font-weight:600;cursor:pointer;padding:4px 6px;">Show</button>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:16px;">
+            <label style="display:flex;align-items:center;gap:8px;margin:0;font-size:13px;font-weight:400;color:#475569;cursor:pointer;">
+              <input id="rememberme" type="checkbox" name="rememberme" value="forever" style="margin:0;width:auto;" />
+              Remember Me
+            </label>
+            <a href="/ws-login?action=lostpassword" style="color:#b45309;text-decoration:none;font-size:12.5px;">Lost your password?</a>
           </div>
           <button type="submit" class="btn-primary">Log In</button>
+          <a href="{esc_url(quick_href)}" class="btn-demo" style="display:block;text-align:center;text-decoration:none;">Quick Sign In as Admin</a>
         </form>
-        <p style="margin:16px 0 0;font-size:12.5px;">
-          <a href="/ws-login?action=lostpassword" style="color:#b45309;text-decoration:none;">Lost your password?</a>
-        </p>
+        <div style="margin-top:14px;padding:10px 12px;border-radius:6px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px;color:#475569;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span>Default Admin: <code style="background:#e2e8f0;padding:1px 5px;border-radius:4px;color:#0f172a;">admin</code> / <code style="background:#e2e8f0;padding:1px 5px;border-radius:4px;color:#0f172a;">workshop2026</code></span>
+          <button type="button" onclick="document.getElementById('user_login').value='admin';document.getElementById('user_pass').value='workshop2026';" style="border:none;background:transparent;color:#b45309;font-weight:600;font-size:12px;cursor:pointer;padding:0;">Fill</button>
+        </div>
         """
 
     return f"""<!DOCTYPE html>
@@ -1134,9 +1443,9 @@ def render_login_page(
 <body>
   <div class="login-box">
     <div style="text-align:center;">
-      <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop CMS" style="width:76px;height:76px;object-fit:contain;filter:drop-shadow(0 0 12px rgba(56,189,248,0.5));margin:0 auto 4px;" />
+      <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop" style="width:76px;height:76px;object-fit:contain;filter:drop-shadow(0 0 12px rgba(56,189,248,0.5));margin:0 auto 4px;" />
       <h1>Sign in to {esc_html(site_title)}</h1>
-      <p style="margin:0 0 18px;font-size:13px;color:#64748b;">Workshop CMS Administration</p>
+      <p style="margin:0 0 18px;font-size:13px;color:#64748b;">Workshop Administration</p>
     </div>
     {err_html}{msg_html}
     {form_html}

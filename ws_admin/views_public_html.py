@@ -29,6 +29,7 @@ from typing import Any
 from urllib.parse import quote, urlparse
 
 import ws_config
+from ws_admin.icons import file_type_icon, registrar_icon, tech_icon, ui_icon
 from ws_admin.templates import render_admin_shell
 from ws_includes.db import get_option, update_option
 from ws_includes.domain_manager import (
@@ -1634,6 +1635,23 @@ def _admin_dir_url(rel_dir: str, extra: str = "") -> str:
     return f"{base}?{'&'.join(params)}" if params else base
 
 
+def public_html_subnav_tabs(active_key: str, cur_dir: str = "") -> str:
+    """Shared navigation tabs across all Public html sidebar sub-category pages."""
+    files_href = _admin_dir_url(cur_dir) if cur_dir else "/ws-admin/public-html"
+    items = [
+        ("files", "File Manager", files_href, "folder"),
+        ("runtime", "Backend & Runtimes", "/ws-admin/public-html?tab=runtime", "terminal"),
+        ("pub-dbs", "Project Databases", "/ws-admin/database?tab=projects&ctx=public-html", "database"),
+        ("settings", "cPanel & Domains", "/ws-admin/public-html?tab=settings", "sliders"),
+    ]
+    links = "".join(
+        f'<a href="{esc_url(href)}" class="ws-tab{" is-active" if key == active_key else ""}">'
+        f'{ui_icon(icon_name, 14)} {esc_html(label)}</a>'
+        for key, label, href, icon_name in items
+    )
+    return f'<div class="ws-tabs" style="margin-bottom:20px;">{links}</div>'
+
+
 def _render_file_editor_view(
     user: dict[str, Any],
     rel_file: str,
@@ -1661,20 +1679,29 @@ def _render_file_editor_view(
     body = f"""
     <div class="ws-page-header">
       <div>
-        <h1 class="ws-page-title">Code Editor — <span class="mono" style="font-size:20px;">public_html/{esc_html(rel_file)}</span></h1>
-        <p class="ws-muted" style="margin:4px 0 0;">{line_count} lines · {_format_size(byte_size)} · UTF-8 encoding</p>
+        <h1 class="ws-page-title">{ui_icon('code', 22, '#0284c7')} Code Editor — <span class="mono" style="font-size:19px;">public_html/{esc_html(rel_file)}</span></h1>
+        <p class="ws-muted tabular-nums" style="margin:4px 0 0;">{line_count} lines · {_format_size(byte_size)} · UTF-8 encoding</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <a href="{esc_url(live_url)}" target="_blank" class="ws-btn ws-btn-dark">Preview Live ↗</a>
-        <a href="{esc_url(_admin_dir_url(rel_dir))}" class="ws-btn">← Back to File Manager</a>
+        <a href="{esc_url(live_url)}" target="_blank" class="ws-btn ws-btn-dark">{ui_icon('external', 14)} Preview Live</a>
+        <a href="{esc_url(_admin_dir_url(rel_dir))}" class="ws-btn">{ui_icon('up', 14)} Back to File Manager</a>
       </div>
     </div>
 
-    <div class="ws-card">
-      <form method="post" action="{esc_url(_admin_dir_url(rel_dir, f'edit={quote(rel_file)}'))}">
+    {public_html_subnav_tabs("files", rel_dir)}
+
+    <div class="ws-card" style="padding:18px 20px;">
+      <form id="ws_editor_form" method="post" action="{esc_url(_admin_dir_url(rel_dir, f'edit={quote(rel_file)}'))}">
         <input type="hidden" name="action" value="save_file" />
         <input type="hidden" name="target_file" value="{esc_attr(rel_file)}" />
         <input type="hidden" name="current_dir" value="{esc_attr(rel_dir)}" />
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;padding:8px 12px;background:#f8fafc;border:1px solid var(--ws-border);border-radius:7px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            {file_type_icon(Path(rel_file).name, is_dir=False, is_zip=False, size=18)}
+            <code class="mono" style="font-size:12.5px;font-weight:700;">{esc_html(Path(rel_file).name)}</code>
+          </div>
+          <span class="ws-muted" style="font-size:12px;">Shortcuts: <code class="mono">Tab</code> indent · <code class="mono">Ctrl+S</code> save</span>
+        </div>
         <div class="ws-field">
           <textarea
             id="ws_code_editor"
@@ -1687,11 +1714,11 @@ def _render_file_editor_view(
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
           <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            <button type="submit" name="after_save" value="stay" class="ws-btn ws-btn-primary">Save Changes</button>
+            <button type="submit" name="after_save" value="stay" class="ws-btn ws-btn-primary">{ui_icon('check', 14)} Save Changes</button>
             <button type="submit" name="after_save" value="close" class="ws-btn ws-btn-dark">Save &amp; Close</button>
             <a href="{esc_url(_admin_dir_url(rel_dir))}" class="ws-btn">Cancel</a>
           </div>
-          <span class="ws-muted">Tip: Press <code class="mono">Tab</code> inside the editor to indent code cleanly.</span>
+          <span class="ws-muted tabular-nums" style="font-size:12px;">public_html/{esc_html(rel_file)}</span>
         </div>
       </form>
     </div>
@@ -1699,6 +1726,7 @@ def _render_file_editor_view(
     <script>
       (function() {{
         var ed = document.getElementById('ws_code_editor');
+        var frm = document.getElementById('ws_editor_form');
         if (!ed) return;
         ed.addEventListener('keydown', function(e) {{
           if (e.key === 'Tab') {{
@@ -1707,6 +1735,9 @@ def _render_file_editor_view(
             var end = this.selectionEnd;
             this.value = this.value.substring(0, start) + '  ' + this.value.substring(end);
             this.selectionStart = this.selectionEnd = start + 2;
+          }} else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {{
+            e.preventDefault();
+            if (frm) frm.submit();
           }}
         }});
       }})();
@@ -1727,7 +1758,6 @@ def _render_settings_view(
     default_base_domain = (parsed_site.hostname or "example.com").lower()
     if default_base_domain in ("127.0.0.1", "0.0.0.0"):
         default_base_domain = "localhost"
-    site_scheme = parsed_site.scheme or "https"
 
     folders = list_all_folders()
     ok_pre, pre_clean = _clean_rel_path(preselect_project)
@@ -1745,6 +1775,7 @@ def _render_settings_view(
     mode = cfg.get("serving_mode", "hybrid")
     mount_prefix = cfg.get("mount_prefix", "/public_html")
     bindings = get_domain_bindings()
+    active_bindings = sum(1 for b in bindings if b.get("enabled"))
 
     binding_rows = ""
     for b in bindings:
@@ -1761,15 +1792,25 @@ def _render_settings_view(
             for f in folders
         )
         kind_text = "Subdomain" if b["kind"] == "subdomain" else "External Domain"
-        state_html = '<span style="color:#15803d;font-weight:600;">Active</span>' if b["enabled"] else '<span style="color:#64748b;font-weight:600;">Paused</span>'
+        state_html = (
+            f'<span class="ws-status-label ws-status-ok">{ui_icon("check", 12, "#15803d")} Active</span>'
+            if b["enabled"]
+            else f'<span class="ws-status-label ws-status-muted">{ui_icon("pause", 12, "#64748b")} Paused</span>'
+        )
         ext_href = f"/?ws_pub_host={quote(b['host'])}"
         preview_href = f"/public_html/{'/'.join(quote(p) for p in b['project'].split('/'))}/" if b["project"] else "/public_html/"
-        toggle_lbl = "Pause" if b["enabled"] else "Enable"
+        toggle_lbl = "Pause Host" if b["enabled"] else "Enable Host"
         binding_rows += f"""
         <tr>
           <td>
-            <div><strong class="mono" style="font-size:13.5px;">{esc_html(b['host'])}</strong></div>
-            <div class="ws-muted" style="font-size:12px;">{esc_html(kind_text)} · {esc_html(reg_lbl)} · {state_html}</div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              {registrar_icon(b.get("registrar", "custom"), 18)}
+              <strong class="mono" style="font-size:13.5px;">{esc_html(b['host'])}</strong>
+            </div>
+            <div class="ws-muted" style="font-size:12px;margin-top:3px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span>{esc_html(kind_text)} · {esc_html(reg_lbl)}</span>
+              {state_html}
+            </div>
           </td>
           <td>
             <form method="post" action="/ws-admin/public-html?tab=settings" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0;">
@@ -1782,23 +1823,28 @@ def _render_settings_view(
             <div class="ws-muted mono" style="font-size:11.5px;margin-top:4px;">{esc_html(proj_lbl + doc_lbl)}</div>
           </td>
           <td>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px;">
-              <a href="{esc_url(ext_href)}" target="_blank" class="ws-btn ws-btn-sm ws-btn-dark">Preview Domain ↗</a>
-              <a href="{esc_url(preview_href)}" target="_blank" class="ws-btn ws-btn-sm">Folder ↗</a>
+            <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">
+              <a href="{esc_url(ext_href)}" target="_blank" class="ws-btn ws-btn-sm ws-btn-dark">Preview ↗</a>
               <a href="/ws-admin/public-html?tab=settings&verify_dns={esc_attr(b['host'])}" class="ws-btn ws-btn-sm">Verify DNS</a>
-              <form method="post" action="/ws-admin/public-html?tab=settings" style="display:inline;margin:0;">
-                <input type="hidden" name="action" value="toggle_domain_binding" />
-                <input type="hidden" name="bind_host" value="{esc_attr(b['host'])}" />
-                <button type="submit" class="ws-btn ws-btn-sm">{toggle_lbl}</button>
-              </form>
-              <form method="post" action="/ws-admin/public-html?tab=settings" style="display:inline;margin:0;">
-                <input type="hidden" name="action" value="delete_domain_binding" />
-                <input type="hidden" name="bind_host" value="{esc_attr(b['host'])}" />
-                <button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">Remove</button>
-              </form>
+              <details class="ws-action-menu">
+                <summary class="ws-btn ws-btn-sm" style="padding:5px 9px;">▾</summary>
+                <div class="ws-action-dropdown">
+                  <a href="{esc_url(preview_href)}" target="_blank" class="ws-action-item">{ui_icon('folder-open', 14, '#475569')} Open Folder URL ↗</a>
+                  <form method="post" action="/ws-admin/public-html?tab=settings" style="margin:0;">
+                    <input type="hidden" name="action" value="toggle_domain_binding" />
+                    <input type="hidden" name="bind_host" value="{esc_attr(b['host'])}" />
+                    <button type="submit" class="ws-action-item">{ui_icon('pause' if b['enabled'] else 'play', 14, '#b45309' if b['enabled'] else '#15803d')} {toggle_lbl}</button>
+                  </form>
+                  <form method="post" action="/ws-admin/public-html?tab=settings" style="margin:0;">
+                    <input type="hidden" name="action" value="delete_domain_binding" />
+                    <input type="hidden" name="bind_host" value="{esc_attr(b['host'])}" />
+                    <button type="submit" class="ws-action-item is-danger">{ui_icon('trash', 14, '#dc2626')} Remove Binding</button>
+                  </form>
+                </div>
+              </details>
             </div>
             <details style="font-size:12px;">
-              <summary style="cursor:pointer;color:#0369a1;font-weight:600;">DNS Setup Instructions ({esc_html(reg_lbl)})</summary>
+              <summary style="cursor:pointer;color:#0369a1;font-weight:600;">DNS Instructions ({esc_html(reg_lbl)})</summary>
               <div style="margin-top:8px;padding:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
                 <p class="ws-muted" style="margin:0 0 8px;font-size:12px;">{esc_html(guide['tip'])}</p>
                 <table class="ws-table" style="font-size:11.5px;">
@@ -1819,32 +1865,65 @@ def _render_settings_view(
         for rk, rv in DOMAIN_REGISTRARS.items()
     )
 
+    mode_label = {
+        "hybrid": "Hybrid Mode",
+        "primary_root": "Primary Web Root (/)",
+        "project_root": "Project Mount",
+    }.get(mode, mode)
+
     body = f"""
     <div class="ws-page-header">
       <div>
-        <h1 class="ws-page-title">Public html — Domain, Subdomain &amp; Web Server Settings</h1>
-        <p class="ws-muted" style="margin:4px 0 0;">Connect external domains from any registrar or create subdomains, change any domain&apos;s project folder or document root subfolder anytime, and configure main domain `/` routing.</p>
+        <h1 class="ws-page-title">{ui_icon('globe', 22, '#0284c7')} cPanel, Domains &amp; Web Server Settings</h1>
+        <p class="ws-muted" style="margin:4px 0 0;">Connect external registrar domains or subdomains, assign document roots inside <code class="mono">public_html</code>, and configure web server behavior.</p>
       </div>
-      <div style="display:flex;gap:8px;">
-        <a href="/" target="_blank" class="ws-btn ws-btn-dark">Visit Main Domain ↗</a>
-        <a href="/ws-admin/public-html" class="ws-btn">← Back to File Manager</a>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a href="/" target="_blank" class="ws-btn ws-btn-dark">{ui_icon('external', 14)} Visit Main Domain</a>
+        <a href="/ws-admin/public-html" class="ws-btn">{ui_icon('folder', 14)} File Manager</a>
       </div>
     </div>
 
-    <div class="ws-tabs">
-      <a href="/ws-admin/public-html" class="ws-tab">File Manager</a>
-      <a href="/ws-admin/public-html?tab=settings" class="ws-tab is-active">cPanel &amp; Domain Settings</a>
-      <a href="/ws-admin/public-html?tab=runtime" class="ws-tab">Backend &amp; Runtimes</a>
+    {public_html_subnav_tabs("settings")}
+
+    <div class="ws-grid-3" style="margin-bottom:20px;">
+      <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;padding:16px 18px;">
+        <div>
+          <div class="ws-muted" style="font-size:12.5px;font-weight:600;">Active Domain Bindings</div>
+          <div class="tabular-nums" style="font-size:22px;font-weight:800;margin-top:4px;">{len(bindings)} <span class="ws-muted" style="font-size:12.5px;font-weight:500;">({active_bindings} active)</span></div>
+        </div>
+        <div class="ws-icon-box" style="background:#eff6ff;color:#0284c7;">{ui_icon('globe', 20, '#0284c7')}</div>
+      </div>
+      <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;padding:16px 18px;">
+        <div>
+          <div class="ws-muted" style="font-size:12.5px;font-weight:600;">Document Root Mode</div>
+          <div style="font-size:15px;font-weight:700;margin-top:6px;color:#0f172a;">{esc_html(mode_label)}</div>
+        </div>
+        <div class="ws-icon-box" style="background:#f0fdf4;color:#15803d;">{ui_icon('server', 20, '#15803d')}</div>
+      </div>
+      <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;padding:16px 18px;">
+        <div>
+          <div class="ws-muted" style="font-size:12.5px;font-weight:600;">Mount Prefix &amp; Folders</div>
+          <div class="mono tabular-nums" style="font-size:14.5px;font-weight:700;margin-top:6px;">{esc_html(mount_prefix)} · {len(folders)} folders</div>
+        </div>
+        <div class="ws-icon-box" style="background:#fff7ed;color:#b45309;">{ui_icon('folder-open', 20, '#b45309')}</div>
+      </div>
     </div>
 
     <!-- Per-Project Subdomain & External Domain Assignment -->
     <div class="ws-card" style="margin-bottom:22px;">
-      <h3 class="ws-card-title">External Domain Company Setup, Subdomains &amp; Document Root</h3>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--ws-border);">
+        <h3 class="ws-card-title" style="margin:0;border:none;padding:0;">{ui_icon('globe', 16, '#0284c7')} External Domain Company Setup, Subdomains &amp; Document Root</h3>
+        <div class="ws-segmented" role="tablist" aria-label="Binding mode">
+          <button type="button" id="ws_seg_sub" class="ws-seg-btn is-active" onclick="wsSetBindType('subdomain', this)">Subdomain</button>
+          <button type="button" id="ws_seg_dom" class="ws-seg-btn" onclick="wsSetBindType('domain', this)">External / Custom Domain</button>
+        </div>
+      </div>
       <form method="post" action="/ws-admin/public-html?tab=settings" style="margin-bottom:20px;">
         <input type="hidden" name="action" value="add_domain_binding" />
-        <div class="ws-grid-2" style="margin-bottom:14px;">
+        <input type="hidden" id="bind_type" name="bind_type" value="subdomain" />
+        <div class="ws-grid-3" style="margin-bottom:14px;">
           <div class="ws-field" style="margin-bottom:0;">
-            <label class="ws-label" for="bind_project">Select Project Folder inside public_html</label>
+            <label class="ws-label" for="bind_project">Target Project Folder (public_html)</label>
             <select id="bind_project" name="bind_project" class="ws-select mono">
               {bind_folder_opts}
             </select>
@@ -1855,19 +1934,9 @@ def _render_settings_view(
               {reg_opts}
             </select>
           </div>
-        </div>
-
-        <div class="ws-grid-2" style="margin-bottom:14px;">
           <div class="ws-field" style="margin-bottom:0;">
-            <label class="ws-label" for="bind_type">Domain / Subdomain Type</label>
-            <select id="bind_type" name="bind_type" class="ws-select" onchange="wsToggleBindFields()">
-              <option value="subdomain">Subdomain (e.g. app.{esc_attr(default_base_domain)})</option>
-              <option value="domain">External / Addon Domain (e.g. myproject.com)</option>
-            </select>
-          </div>
-          <div class="ws-field" style="margin-bottom:0;">
-            <label class="ws-label" for="bind_doc_root">Document Root Subfolder inside Project (optional)</label>
-            <input id="bind_doc_root" type="text" name="doc_root" class="ws-input mono" placeholder="blank = folder root, or public, dist, build" />
+            <label class="ws-label" for="bind_doc_root">Document Root Subfolder (optional)</label>
+            <input id="bind_doc_root" type="text" name="doc_root" class="ws-input mono" placeholder="blank = root, or public, dist, build" />
           </div>
         </div>
 
@@ -1895,18 +1964,18 @@ def _render_settings_view(
         </div>
 
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding-top:6px;">
-          <div class="ws-muted">Live Host Preview: <code id="ws_host_preview" class="mono" style="background:#f1f5f9;padding:3px 8px;border-radius:4px;color:#0f172a;font-weight:600;">subdomain.{esc_html(default_base_domain)}</code></div>
-          <button type="submit" class="ws-btn ws-btn-primary">Connect Subdomain / External Domain</button>
+          <div class="ws-muted" style="font-size:13px;">Live Host Preview: <code id="ws_host_preview" class="mono" style="background:#f1f5f9;padding:4px 9px;border-radius:5px;color:#0f172a;font-weight:600;">subdomain.{esc_html(default_base_domain)}</code></div>
+          <button type="submit" class="ws-btn ws-btn-primary">{ui_icon('plus', 14)} Connect Subdomain / External Domain</button>
         </div>
       </form>
 
-      <div class="ws-table-wrap">
+      <div class="ws-table-wrap" style="overflow:visible;">
         <table class="ws-table">
           <thead>
             <tr>
               <th>Assigned Hostname &amp; Registrar</th>
               <th>Project Folder &amp; Document Root (Changeable)</th>
-              <th>DNS Guide &amp; Actions</th>
+              <th>DNS Guide &amp; Controls</th>
             </tr>
           </thead>
           <tbody>{binding_rows}</tbody>
@@ -1918,12 +1987,12 @@ def _render_settings_view(
       <input type="hidden" name="action" value="save_settings" />
       <div class="ws-grid-2" style="margin-bottom:20px;">
         <div class="ws-card">
-          <h3 class="ws-card-title">Main Domain &amp; Document Root Routing</h3>
+          <h3 class="ws-card-title">{ui_icon('link', 16, '#0284c7')} Main Domain &amp; Document Root Routing</h3>
 
           <div class="ws-field">
             <label class="ws-label" for="serving_mode">Document Root Mode</label>
             <select id="serving_mode" name="serving_mode" class="ws-select">
-              <option value="hybrid" {"selected" if mode == "hybrid" else ""}>Hybrid (Workshop CMS on / + public_html on Mount URL &amp; Clean Root)</option>
+              <option value="hybrid" {"selected" if mode == "hybrid" else ""}>Hybrid (Workshop on / + public_html on Mount URL &amp; Clean Root)</option>
               <option value="primary_root" {"selected" if mode == "primary_root" else ""}>Primary Web Root (cPanel Mode: Serve public_html directly on /)</option>
               <option value="project_root" {"selected" if mode == "project_root" else ""}>Selected Project Mount (Bind a chosen subfolder to Mount URL or /)</option>
             </select>
@@ -1943,14 +2012,14 @@ def _render_settings_view(
             </select>
           </div>
 
-          <div class="ws-field">
+          <div class="ws-field" style="margin-bottom:0;">
             <label class="ws-label" for="siteurl">Main Domain / Site URL</label>
             <input id="siteurl" type="url" name="siteurl" value="{esc_attr(site_url)}" class="ws-input mono" placeholder="https://yourdomain.com" />
           </div>
         </div>
 
         <div class="ws-card">
-          <h3 class="ws-card-title">Web Server Behavior (Apache / cPanel Directives)</h3>
+          <h3 class="ws-card-title">{ui_icon('sliders', 16, '#0284c7')} Web Server Behavior (Apache / cPanel Directives)</h3>
 
           <div class="ws-field">
             <label class="ws-label" for="index_files">Directory Index Priority</label>
@@ -1997,7 +2066,7 @@ def _render_settings_view(
             </div>
           </div>
 
-          <div class="ws-field" style="display:flex;align-items:flex-start;gap:10px;">
+          <div class="ws-field" style="display:flex;align-items:flex-start;gap:10px;margin-bottom:0;">
             <input id="show_on_homepage" type="checkbox" name="show_on_homepage" value="1" {"checked" if cfg.get("show_on_homepage") else ""} style="margin-top:3px;" />
             <div>
               <label for="show_on_homepage" style="font-weight:600;cursor:pointer;">Show Hosted Projects Showcase on CMS Homepage</label>
@@ -2006,12 +2075,16 @@ def _render_settings_view(
         </div>
       </div>
 
-      <button type="submit" class="ws-btn ws-btn-primary">Save cPanel &amp; Routing Settings</button>
+      <button type="submit" class="ws-btn ws-btn-primary">{ui_icon('check', 14)} Save cPanel &amp; Routing Settings</button>
     </form>
 
     <script>
-      function wsToggleBindFields() {{
-        var kind = document.getElementById('bind_type').value;
+      function wsSetBindType(kind, btn) {{
+        var hidden = document.getElementById('bind_type');
+        if (hidden) hidden.value = kind;
+        document.querySelectorAll('#ws_seg_sub, #ws_seg_dom').forEach(function(b) {{
+          b.classList.toggle('is-active', b === btn);
+        }});
         document.getElementById('ws_bind_subdomain_box').style.display = (kind === 'subdomain') ? 'grid' : 'none';
         document.getElementById('ws_bind_domain_box').style.display = (kind === 'domain') ? 'block' : 'none';
         wsUpdateHostPreview();
@@ -2049,6 +2122,7 @@ def _render_runtime_view(
         read_project_env_text,
         read_project_service_log,
     )
+    from ws_includes.project_db import list_project_databases
 
     rt_cfg = get_runtime_settings()
     enabled = rt_cfg.get("enabled_languages", {})
@@ -2062,13 +2136,18 @@ def _render_runtime_view(
     runtime_rows = ""
     for r in runtimes:
         avail_badge = (
-            '<span style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;">Active</span>'
+            f'<span class="ws-status-label ws-status-ok">{ui_icon("check", 12, "#15803d")} Active</span>'
             if r["available"]
-            else '<span style="background:#fef3c7;color:#92400e;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;">Binary Missing</span>'
+            else f'<span class="ws-status-label ws-status-warn">{ui_icon("pause", 12, "#b45309")} Binary Missing</span>'
         )
         runtime_rows += f"""
         <tr>
-          <td><strong>{esc_html(r['label'])}</strong></td>
+          <td>
+            <div style="display:flex;align-items:center;gap:8px;">
+              {tech_icon(r['key'], 22)}
+              <strong>{esc_html(r['label'])}</strong>
+            </div>
+          </td>
           <td>{avail_badge}</td>
           <td class="mono" style="font-size:12px;">{esc_html(r['version'])}</td>
           <td class="mono" style="font-size:12px;color:#475569;">{esc_html(r['path'] or 'auto-detect')}</td>
@@ -2114,6 +2193,7 @@ def _render_runtime_view(
         cur_stack = pcfg.get("stack", "auto")
         cur_port = pcfg.get("proxy_port") or "auto (3101+)"
         cur_cmd = pcfg.get("start_cmd") or det.get("suggested_start", "")
+        proj_dbs = list_project_databases(project_key_filter=f"pub:{active_proj}")
 
         stack_opts = "".join(
             f'<option value="{esc_attr(sv)}" {"selected" if cur_stack == sv else ""}>{esc_html(sl)}</option>'
@@ -2131,171 +2211,211 @@ def _render_runtime_view(
             ]
         )
         svc_badge = (
-            f'<span style="background:#dcfce7;color:#166534;padding:3px 9px;border-radius:4px;font-size:11.5px;font-weight:700;">Running (PID {pcfg["pid"]} · Port {pcfg["proxy_port"]})</span>'
+            f'<span class="ws-status-label ws-status-ok">{ui_icon("activity", 12, "#15803d")} Running (PID {pcfg["pid"]} · :{pcfg["proxy_port"]})</span>'
             if is_running
-            else '<span style="background:#f1f5f9;color:#475569;padding:3px 9px;border-radius:4px;font-size:11.5px;font-weight:600;">Stopped (On-Demand Execution)</span>'
+            else f'<span class="ws-status-label ws-status-muted">{ui_icon("pause", 12, "#64748b")} On-Demand Ready</span>'
         )
+        pdb_list_html = "".join(
+            f'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:7px;flex-wrap:wrap;">'
+            f'<span class="mono" style="font-size:12.5px;"><strong>{esc_html(pdb["db_name"])}</strong> <span class="ws-muted">({esc_html(pdb["engine"].upper())}, {pdb["table_count"] if pdb["browsable"] else "External"} {"tables" if pdb["browsable"] else ""})</span></span>'
+            f'<div style="display:flex;gap:6px;flex-wrap:wrap;">'
+            + (
+                f'<a href="/ws-admin/database?tab=projects&ctx=public-html&proj_db={quote(pdb["db_id"])}" class="ws-btn ws-btn-sm ws-btn-primary">Open Tables &amp; SQL ↗</a>'
+                f'<a href="/ws-admin/database?tab=projects&export_proj_db={quote(pdb["db_id"])}" class="ws-btn ws-btn-sm">Export .SQL</a>'
+                f'<form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="display:inline;margin:0;">'
+                f'<input type="hidden" name="action" value="delete_project_db" />'
+                f'<input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />'
+                f'<input type="hidden" name="proj_db" value="{esc_attr(pdb["db_id"])}" />'
+                f'<button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">Delete</button>'
+                f'</form>'
+                if pdb["browsable"]
+                else ""
+            )
+            + '</div></div>'
+            for pdb in proj_dbs
+        ) or '<div class="ws-muted" style="padding:10px 12px;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:7px;font-size:12.5px;">No database created for this project yet. Use the provisioner below.</div>'
+
         proj_panel = f"""
-        <div class="ws-grid-2" style="margin-bottom:20px;">
-          <div class="ws-card">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--ws-border);">
-              <h3 style="margin:0;font-size:15px;">Project Runtime &amp; Build: <code class="mono">{esc_html(active_proj)}</code></h3>
-              {svc_badge}
+        <div class="ws-grid-4" style="margin-bottom:18px;">
+          <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;padding:14px 16px;">
+            <div>
+              <div class="ws-muted" style="font-size:12px;font-weight:600;">Detected Stack</div>
+              <div class="mono" style="font-size:15px;font-weight:700;margin-top:4px;">{esc_html(det['stack'].upper())}</div>
             </div>
-
-            <form method="get" action="/ws-admin/public-html" style="display:flex;gap:8px;align-items:center;margin-bottom:16px;">
-              <input type="hidden" name="tab" value="runtime" />
-              <select name="project" class="ws-select mono" onchange="this.form.submit()">{proj_opts}</select>
-              <button type="submit" class="ws-btn ws-btn-sm">Load</button>
-              <a href="/public_html/{quote(active_proj)}/" target="_blank" class="ws-btn ws-btn-sm ws-btn-dark">Launch ↗</a>
-            </form>
-
-            <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="margin-bottom:16px;">
-              <input type="hidden" name="action" value="save_project_runtime" />
-              <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
-              <div class="ws-grid-2">
-                <div class="ws-field">
-                  <label class="ws-label">Runtime / Stack Mode</label>
-                  <select name="proj_stack" class="ws-select">{stack_opts}</select>
-                </div>
-                <div class="ws-field">
-                  <label class="ws-label">Entry File (Optional)</label>
-                  <input type="text" name="proj_entry" value="{esc_attr(pcfg.get('entry_file') or det.get('entry', ''))}" class="ws-input mono" placeholder="app.py, server.js, index.html" />
-                </div>
-              </div>
-              <button type="submit" class="ws-btn ws-btn-primary ws-btn-sm">Save Project Runtime</button>
-            </form>
-
-            <div style="padding-top:12px;border-top:1px solid var(--ws-border);margin-bottom:16px;">
-              <div class="ws-label">Dependencies &amp; Build Tasks</div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="margin:0;">
-                  <input type="hidden" name="action" value="run_build_task" />
-                  <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
-                  <input type="hidden" name="task_kind" value="npm_install" />
-                  <button type="submit" class="ws-btn ws-btn-sm">npm install</button>
-                </form>
-                <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="margin:0;">
-                  <input type="hidden" name="action" value="run_build_task" />
-                  <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
-                  <input type="hidden" name="task_kind" value="npm_build" />
-                  <button type="submit" class="ws-btn ws-btn-sm">npm run build</button>
-                </form>
-                <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="margin:0;">
-                  <input type="hidden" name="action" value="run_build_task" />
-                  <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
-                  <input type="hidden" name="task_kind" value="bun_install" />
-                  <button type="submit" class="ws-btn ws-btn-sm">bun install</button>
-                </form>
-                <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="margin:0;">
-                  <input type="hidden" name="action" value="run_build_task" />
-                  <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
-                  <input type="hidden" name="task_kind" value="pip_install" />
-                  <button type="submit" class="ws-btn ws-btn-sm">pip install requirements.txt</button>
-                </form>
-              </div>
+            {tech_icon(det['stack'], 30)}
+          </div>
+          <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;padding:14px 16px;">
+            <div>
+              <div class="ws-muted" style="font-size:12px;font-weight:600;">Process Status</div>
+              <div style="margin-top:6px;">{svc_badge}</div>
             </div>
+            <div class="ws-icon-box" style="background:#f0fdf4;color:#15803d;">{ui_icon('activity', 18, '#15803d')}</div>
+          </div>
+          <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;padding:14px 16px;">
+            <div>
+              <div class="ws-muted" style="font-size:12px;font-weight:600;">Proxy Port</div>
+              <div class="mono tabular-nums" style="font-size:15px;font-weight:700;margin-top:4px;">{esc_html(str(cur_port))}</div>
+            </div>
+            <div class="ws-icon-box" style="background:#eff6ff;color:#0284c7;">{ui_icon('server', 18, '#0284c7')}</div>
+          </div>
+          <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;padding:14px 16px;">
+            <div>
+              <div class="ws-muted" style="font-size:12px;font-weight:600;">Project Databases</div>
+              <div class="tabular-nums" style="font-size:18px;font-weight:800;margin-top:4px;">{len(proj_dbs)}</div>
+            </div>
+            <div class="ws-icon-box" style="background:#fff7ed;color:#b45309;">{ui_icon('database', 18, '#b45309')}</div>
+          </div>
+        </div>
 
-            <div style="padding-top:12px;border-top:1px solid var(--ws-border);">
-              <div class="ws-label">Managed Background App Server (Express / Next / FastAPI / Go)</div>
-              <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
-                <input type="hidden" name="action" value="start_project_service" />
-                <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
-                <div style="flex:1;min-width:200px;">
-                  <input type="text" name="start_cmd" value="{esc_attr(cur_cmd)}" class="ws-input mono" placeholder="node server.js or python3 app.py" />
-                </div>
-                <div style="width:95px;">
-                  <input type="number" name="proxy_port" value="{esc_attr(str(pcfg.get('proxy_port') or ''))}" class="ws-input mono" placeholder="Port" min="3100" max="3999" />
-                </div>
-                <button type="submit" class="ws-btn ws-btn-primary ws-btn-sm">{"Restart Service" if is_running else "Start Service"}</button>
+        <div class="ws-card" style="margin-bottom:20px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding-bottom:14px;margin-bottom:16px;border-bottom:1px solid var(--ws-border);">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              {tech_icon(det['stack'], 26)}
+              <form method="get" action="/ws-admin/public-html" style="display:flex;gap:8px;align-items:center;margin:0;">
+                <input type="hidden" name="tab" value="runtime" />
+                <select name="project" class="ws-select mono" style="min-width:220px;" onchange="this.form.submit()">{proj_opts}</select>
+                <a href="/public_html/{quote(active_proj)}/" target="_blank" class="ws-btn ws-btn-dark ws-btn-sm">{ui_icon('external', 13)} Launch App</a>
+                <a href="{esc_url(_admin_dir_url(active_proj))}" class="ws-btn ws-btn-sm">{ui_icon('folder-open', 13)} Browse Files</a>
               </form>
-              {f'<form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="margin-top:8px;"><input type="hidden" name="action" value="stop_project_service" /><input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" /><button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">Stop Running Service (Port {esc_html(str(cur_port))})</button></form>' if is_running else ''}
+            </div>
+            <div class="ws-segmented" role="tablist" aria-label="Runtime project workspace">
+              <button type="button" id="ws_rt_tab_stack" class="ws-seg-btn is-active" onclick="wsRtSwitch('stack')">{ui_icon('terminal', 13)} Stack, Build &amp; Service</button>
+              <button type="button" id="ws_rt_tab_env" class="ws-seg-btn" onclick="wsRtSwitch('env')">{ui_icon('code', 13)} .env &amp; Logs</button>
+              <button type="button" id="ws_rt_tab_db" class="ws-seg-btn" onclick="wsRtSwitch('db')">{ui_icon('database', 13)} Databases ({len(proj_dbs)})</button>
             </div>
           </div>
 
-          <div class="ws-card">
-            <h3 class="ws-card-title">Environment (.env) &amp; Backend Database Controls</h3>
+          <div id="ws_rt_panel_stack">
+            <div class="ws-grid-2" style="gap:20px;align-items:start;">
+              <div>
+                <h4 style="margin:0 0 12px;font-size:14px;">Stack Configuration</h4>
+                <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}">
+                  <input type="hidden" name="action" value="save_project_runtime" />
+                  <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
+                  <div class="ws-grid-2">
+                    <div class="ws-field">
+                      <label class="ws-label">Runtime / Stack Mode</label>
+                      <select name="proj_stack" class="ws-select">{stack_opts}</select>
+                    </div>
+                    <div class="ws-field">
+                      <label class="ws-label">Entry File (Optional)</label>
+                      <input type="text" name="proj_entry" value="{esc_attr(pcfg.get('entry_file') or det.get('entry', ''))}" class="ws-input mono" placeholder="app.py, server.js, index.html" />
+                    </div>
+                  </div>
+                  <button type="submit" class="ws-btn ws-btn-primary ws-btn-sm">Save Project Runtime</button>
+                </form>
+
+                <div style="padding-top:14px;margin-top:16px;border-top:1px solid var(--ws-border);">
+                  <div class="ws-label">Dependencies &amp; Build Tasks</div>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="margin:0;">
+                      <input type="hidden" name="action" value="run_build_task" />
+                      <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
+                      <input type="hidden" name="task_kind" value="npm_install" />
+                      <button type="submit" class="ws-btn ws-btn-sm">npm install</button>
+                    </form>
+                    <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="margin:0;">
+                      <input type="hidden" name="action" value="run_build_task" />
+                      <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
+                      <input type="hidden" name="task_kind" value="npm_build" />
+                      <button type="submit" class="ws-btn ws-btn-sm">npm run build</button>
+                    </form>
+                    <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="margin:0;">
+                      <input type="hidden" name="action" value="run_build_task" />
+                      <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
+                      <input type="hidden" name="task_kind" value="bun_install" />
+                      <button type="submit" class="ws-btn ws-btn-sm">bun install</button>
+                    </form>
+                    <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="margin:0;">
+                      <input type="hidden" name="action" value="run_build_task" />
+                      <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
+                      <input type="hidden" name="task_kind" value="pip_install" />
+                      <button type="submit" class="ws-btn ws-btn-sm">pip install requirements.txt</button>
+                    </form>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <h4 style="margin:0 0 12px;font-size:14px;">Managed Background App Server</h4>
+                <p class="ws-muted" style="margin:0 0 10px;font-size:12.5px;">Launch Express, Next.js, FastAPI, or Go servers on ports <code class="mono">3101–3999</code>.</p>
+                <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
+                  <input type="hidden" name="action" value="start_project_service" />
+                  <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
+                  <div style="flex:1;min-width:190px;">
+                    <label class="ws-label">Start Command</label>
+                    <input type="text" name="start_cmd" value="{esc_attr(cur_cmd)}" class="ws-input mono" placeholder="node server.js or python3 app.py" />
+                  </div>
+                  <div style="width:95px;">
+                    <label class="ws-label">Port</label>
+                    <input type="number" name="proxy_port" value="{esc_attr(str(pcfg.get('proxy_port') or ''))}" class="ws-input mono" placeholder="Auto" min="3100" max="3999" />
+                  </div>
+                  <button type="submit" class="ws-btn ws-btn-primary">{ui_icon('play', 13)} {"Restart" if is_running else "Start"}</button>
+                </form>
+                {f'<form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="margin-top:10px;"><input type="hidden" name="action" value="stop_project_service" /><input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" /><button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">{ui_icon("stop", 12)} Stop Running Service (Port {esc_html(str(cur_port))})</button></form>' if is_running else ''}
+              </div>
+            </div>
+          </div>
+
+          <div id="ws_rt_panel_env" style="display:none;">
             <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="margin-bottom:16px;">
               <input type="hidden" name="action" value="save_project_env" />
               <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
               <div class="ws-field">
                 <label class="ws-label">Project Environment Variables (<code class="mono">.env</code> — protected from public web access)</label>
-                <textarea name="env_content" rows="7" class="ws-textarea mono" style="font-size:12.5px;background:#0f172a;color:#e2e8f0;padding:12px;" placeholder="APP_ENV=production&#10;API_KEY=your_secret&#10;WORKSHOP_API_BASE=/ws-json/app/v1">{esc_html(env_txt)}</textarea>
+                <textarea name="env_content" rows="8" class="ws-textarea mono" style="font-size:12.5px;background:#0f172a;color:#e2e8f0;padding:12px;" placeholder="APP_ENV=production&#10;API_KEY=your_secret&#10;WORKSHOP_API_BASE=/ws-json/app/v1">{esc_html(env_txt)}</textarea>
               </div>
-              <button type="submit" class="ws-btn ws-btn-primary ws-btn-sm">Save .env File</button>
+              <button type="submit" class="ws-btn ws-btn-primary ws-btn-sm">{ui_icon('check', 13)} Save .env File</button>
             </form>
-
-            <div style="padding-top:12px;border-top:1px solid var(--ws-border);margin-bottom:14px;">
-              <div class="ws-label">Project Database Controls (SQLite / External MySQL &amp; PostgreSQL / BaaS)</div>
-              {''.join([
-                  '<div style="margin-bottom:10px;display:grid;gap:6px;">' + ''.join(
-                      f'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;flex-wrap:wrap;">'
-                      f'<span class="mono" style="font-size:12.5px;">{esc_html(pdb["db_name"])} <span class="ws-muted">({esc_html(pdb["engine"].upper())}, {pdb["table_count"] if pdb["browsable"] else "External"} {"tables" if pdb["browsable"] else ""})</span></span>'
-                      f'<div style="display:flex;gap:6px;flex-wrap:wrap;">'
-                      + (
-                          f'<a href="/ws-admin/database?tab=projects&proj_db={quote(pdb["db_id"])}" class="ws-btn ws-btn-sm ws-btn-primary">Open Tables &amp; SQL ↗</a>'
-                          f'<a href="/ws-admin/database?tab=projects&export_proj_db={quote(pdb["db_id"])}" class="ws-btn ws-btn-sm">Export .SQL</a>'
-                          f'<form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="display:inline;margin:0;">'
-                          f'<input type="hidden" name="action" value="delete_project_db" />'
-                          f'<input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />'
-                          f'<input type="hidden" name="proj_db" value="{esc_attr(pdb["db_id"])}" />'
-                          f'<button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">Delete</button>'
-                          f'</form>'
-                          if pdb["browsable"] else ''
-                      )
-                      + '</div></div>'
-                      for pdb in __import__("ws_includes.project_db", fromlist=["list_project_databases"]).list_project_databases(project_key_filter=f"pub:{active_proj}")
-                  ) + '</div>'
-              ])}
-              <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="margin-bottom:10px;padding:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
-                <input type="hidden" name="action" value="provision_project_db" />
-                <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
-                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-                  <select id="ws_pub_rt_db_eng" name="db_engine" class="ws-select" style="width:auto;min-width:155px;padding:5px 8px;font-size:12px;" onchange="wsTogglePubRtDb()">
-                    <option value="sqlite">Local SQLite (app.db)</option>
-                    <option value="mysql">External MySQL</option>
-                    <option value="postgresql">External PostgreSQL</option>
-                    <option value="mariadb">External MariaDB</option>
-                  </select>
-                  <input id="ws_pub_rt_db_file" type="text" name="db_filename" value="app.db" class="ws-input mono" style="width:130px;padding:5px 8px;font-size:12px;" placeholder="app.db" title="SQLite filename" />
-                  <input id="ws_pub_rt_tbl" type="text" name="initial_table" value="app_items" class="ws-input mono" style="width:130px;padding:5px 8px;font-size:12px;" placeholder="starter table" title="Optional starter table" />
-                  <button type="submit" class="ws-btn ws-btn-dark ws-btn-sm">+ Create &amp; Wire DB</button>
-                </div>
-                <div id="ws_pub_rt_db_ext" style="display:none;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px;margin-top:8px;">
-                  <input type="text" name="ext_host" value="127.0.0.1" class="ws-input mono" style="padding:5px 8px;font-size:12px;" placeholder="Host" />
-                  <input type="text" name="ext_port" class="ws-input mono" style="padding:5px 8px;font-size:12px;" placeholder="Port" />
-                  <input type="text" name="ext_db_name" class="ws-input mono" style="padding:5px 8px;font-size:12px;" placeholder="Database Name" />
-                  <input type="text" name="ext_user" class="ws-input mono" style="padding:5px 8px;font-size:12px;" placeholder="Username" />
-                  <input type="password" name="ext_password" class="ws-input mono" style="padding:5px 8px;font-size:12px;" placeholder="Password" />
-                </div>
-                <script>
-                  function wsTogglePubRtDb() {{
-                    var v = document.getElementById('ws_pub_rt_db_eng').value;
-                    var isSql = (v === 'sqlite');
-                    document.getElementById('ws_pub_rt_db_file').style.display = isSql ? 'inline-block' : 'none';
-                    document.getElementById('ws_pub_rt_tbl').style.display = isSql ? 'inline-block' : 'none';
-                    document.getElementById('ws_pub_rt_db_ext').style.display = isSql ? 'none' : 'grid';
-                  }}
-                </script>
-              </form>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-                <a href="/ws-admin/database?tab=projects&target={quote('pub:' + active_proj)}" class="ws-btn ws-btn-sm">Project DB Studio ↗</a>
-                <a href="/ws-admin/baas-models" class="ws-btn ws-btn-sm">BaaS Data Models</a>
-                <a href="/ws-admin/api-keys" class="ws-btn ws-btn-sm">API Keys &amp; Webhooks</a>
-                <a href="/ws-admin/cron" class="ws-btn ws-btn-sm">Cron Jobs</a>
-                <a href="/ws-admin/security" class="ws-btn ws-btn-sm">WAF &amp; Security</a>
-              </div>
+            <div>
+              <div class="ws-label">Service Runtime Log</div>
+              <pre class="mono" style="background:#0f172a;color:#cbd5e1;padding:12px;border-radius:7px;font-size:12px;max-height:190px;overflow:auto;margin:0;">{esc_html(svc_log or 'No service logs recorded for this project yet.')}</pre>
             </div>
-
-            {f'<div><div class="ws-label">Recent Service Output / Logs</div><pre class="mono" style="background:#0f172a;color:#cbd5e1;padding:10px;border-radius:6px;font-size:11.5px;max-height:140px;overflow:auto;margin:0;">{esc_html(task_output or svc_log)}</pre></div>' if (task_output or svc_log) else ''}
           </div>
+
+          <div id="ws_rt_panel_db" style="display:none;">
+            <div style="display:grid;gap:8px;margin-bottom:14px;">
+              {pdb_list_html}
+            </div>
+            <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}" style="margin-bottom:14px;padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
+              <input type="hidden" name="action" value="provision_project_db" />
+              <input type="hidden" name="runtime_project" value="{esc_attr(active_proj)}" />
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <select id="ws_pub_rt_db_eng" name="db_engine" class="ws-select" style="width:auto;min-width:160px;padding:6px 9px;font-size:12.5px;" onchange="wsTogglePubRtDb()">
+                  <option value="sqlite">Local SQLite (app.db)</option>
+                  <option value="mysql">External MySQL</option>
+                  <option value="postgresql">External PostgreSQL</option>
+                  <option value="mariadb">External MariaDB</option>
+                </select>
+                <input id="ws_pub_rt_db_file" type="text" name="db_filename" value="app.db" class="ws-input mono" style="width:140px;padding:6px 9px;font-size:12.5px;" placeholder="app.db" title="SQLite filename" />
+                <input id="ws_pub_rt_tbl" type="text" name="initial_table" value="app_items" class="ws-input mono" style="width:140px;padding:6px 9px;font-size:12.5px;" placeholder="starter table" title="Optional starter table" />
+                <button type="submit" class="ws-btn ws-btn-dark ws-btn-sm">{ui_icon('plus', 13)} Create &amp; Wire DB</button>
+              </div>
+              <div id="ws_pub_rt_db_ext" style="display:none;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:10px;">
+                <input type="text" name="ext_host" value="127.0.0.1" class="ws-input mono" style="padding:6px 9px;font-size:12.5px;" placeholder="Host" />
+                <input type="text" name="ext_port" class="ws-input mono" style="padding:6px 9px;font-size:12.5px;" placeholder="Port" />
+                <input type="text" name="ext_db_name" class="ws-input mono" style="padding:6px 9px;font-size:12.5px;" placeholder="Database Name" />
+                <input type="text" name="ext_user" class="ws-input mono" style="padding:6px 9px;font-size:12.5px;" placeholder="Username" />
+                <input type="password" name="ext_password" class="ws-input mono" style="padding:6px 9px;font-size:12.5px;" placeholder="Password" />
+              </div>
+            </form>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <a href="/ws-admin/database?tab=projects&ctx=public-html&target={quote('pub:' + active_proj)}" class="ws-btn ws-btn-sm">{ui_icon('database', 13)} Project DB Studio ↗</a>
+              <a href="/ws-admin/baas-models" class="ws-btn ws-btn-sm">{ui_icon('layers', 13)} BaaS Data Models</a>
+              <a href="/ws-admin/api-keys" class="ws-btn ws-btn-sm">{ui_icon('key', 13)} API Keys &amp; Webhooks</a>
+              <a href="/ws-admin/cron" class="ws-btn ws-btn-sm">Cron Jobs</a>
+              <a href="/ws-admin/security" class="ws-btn ws-btn-sm">WAF &amp; Security</a>
+            </div>
+          </div>
+
+          {f'<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--ws-border);"><div class="ws-label">Latest Build / Task Output</div><pre class="mono" style="background:#0f172a;color:#cbd5e1;padding:12px;border-radius:7px;font-size:12px;max-height:170px;overflow:auto;margin:0;">{esc_html(task_output)}</pre></div>' if task_output else ''}
         </div>
         """
     else:
-        proj_panel = '<div class="ws-card" style="margin-bottom:20px;"><p class="ws-muted" style="margin:0;">Create or upload a project folder in <a href="/ws-admin/public-html">File Manager</a> to configure per-project runtimes, `.env`, SQLite DB, builds, and background servers.</p></div>'
+        proj_panel = '<div class="ws-card" style="margin-bottom:20px;"><p class="ws-muted" style="margin:0;">Create or upload a project folder in <a href="/ws-admin/public-html">File Manager</a> to configure per-project runtimes, <code class="mono">.env</code>, SQLite DB, builds, and background servers.</p></div>'
 
     pub_dbs_by_proj: dict[str, list[dict[str, Any]]] = {}
-    for pdb in __import__("ws_includes.project_db", fromlist=["list_project_databases"]).list_project_databases(scope_filter="public_html"):
+    for pdb in list_project_databases(scope_filter="public_html"):
         pkey = str(pdb.get("project_key") or "")
         if pkey.startswith("pub:"):
             pub_dbs_by_proj.setdefault(pkey[len("pub:"):], []).append(pdb)
@@ -2305,25 +2425,25 @@ def _render_runtime_view(
         if not s["start_cmd"] and not s["running"]:
             continue
         st_b = (
-            f'<span style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:700;">Running (PID {s["pid"]})</span>'
+            f'<span class="ws-status-label ws-status-ok">{ui_icon("activity", 12, "#15803d")} Running (PID {s["pid"]})</span>'
             if s["running"]
-            else '<span style="background:#f1f5f9;color:#475569;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;">Stopped</span>'
+            else f'<span class="ws-status-label ws-status-muted">{ui_icon("pause", 12, "#64748b")} Stopped</span>'
         )
         sdbs = pub_dbs_by_proj.get(s["project"], [])
         first_sb = next((d for d in sdbs if d.get("browsable")), None)
         if first_sb:
-            svc_db_btn = f'<a href="/ws-admin/database?tab=projects&proj_db={quote(first_sb["db_id"])}" class="ws-btn ws-btn-sm ws-btn-primary">Database ({esc_html(first_sb["db_name"])}) ↗</a>'
+            svc_db_btn = f'<a href="/ws-admin/database?tab=projects&ctx=public-html&proj_db={quote(first_sb["db_id"])}" class="ws-btn ws-btn-sm ws-btn-primary">{ui_icon("database", 12)} Database ({esc_html(first_sb["db_name"])})</a>'
         else:
-            svc_db_btn = f'<a href="/ws-admin/database?tab=projects&target={quote("pub:" + s["project"])}" class="ws-btn ws-btn-sm">+ Create DB</a>'
+            svc_db_btn = f'<a href="/ws-admin/database?tab=projects&ctx=public-html&target={quote("pub:" + s["project"])}" class="ws-btn ws-btn-sm">{ui_icon("database", 12)} + Create DB</a>'
         svc_rows += f"""
         <tr>
           <td class="mono"><strong>{esc_html(s['project'])}</strong></td>
           <td class="mono" style="font-size:12px;">{esc_html(s['start_cmd'])}</td>
-          <td class="mono">{esc_html(str(s['port'] or '—'))}</td>
+          <td class="mono tabular-nums">{esc_html(str(s['port'] or '—'))}</td>
           <td>{st_b}</td>
           <td>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <a href="/ws-admin/public-html?tab=runtime&project={quote(s['project'])}" class="ws-btn ws-btn-sm">Manage</a>
+              <a href="/ws-admin/public-html?tab=runtime&project={quote(s['project'])}" class="ws-btn ws-btn-sm">{ui_icon('sliders', 12)} Manage</a>
               {svc_db_btn}
             </div>
           </td>
@@ -2333,25 +2453,21 @@ def _render_runtime_view(
     body = f"""
     <div class="ws-page-header">
       <div>
-        <h1 class="ws-page-title">Public html — Polyglot App Runtime &amp; Backend Stack</h1>
-        <p class="ws-muted" style="margin:4px 0 0;">Control all programming languages, compilers, packages, <code class="mono">.env</code> secrets, databases, and live backend services inside <code class="mono">public_html</code>.</p>
+        <h1 class="ws-page-title">{ui_icon('terminal', 22, '#0284c7')} Public html — Polyglot App Runtime &amp; Backend Stack</h1>
+        <p class="ws-muted" style="margin:4px 0 0;">Control programming languages, compilers, packages, <code class="mono">.env</code> secrets, databases, and live backend services inside <code class="mono">public_html</code>.</p>
       </div>
       <div style="display:flex;gap:8px;">
-        <a href="/ws-admin/public-html" class="ws-btn">← Back to File Manager</a>
+        <a href="/ws-admin/public-html" class="ws-btn">{ui_icon('folder', 14)} File Manager</a>
       </div>
     </div>
 
-    <div class="ws-tabs">
-      <a href="/ws-admin/public-html" class="ws-tab">File Manager</a>
-      <a href="/ws-admin/public-html?tab=settings" class="ws-tab">cPanel &amp; Domain Settings</a>
-      <a href="/ws-admin/public-html?tab=runtime" class="ws-tab is-active">Backend &amp; Runtimes</a>
-    </div>
+    {public_html_subnav_tabs("runtime")}
 
     {proj_panel}
 
-    <div class="ws-grid-2" style="margin-bottom:20px;">
+    <div class="ws-grid-2" style="margin-bottom:20px;align-items:start;">
       <div class="ws-card">
-        <h3 class="ws-card-title">Global Polyglot Execution &amp; CORS Policy</h3>
+        <h3 class="ws-card-title">{ui_icon('sliders', 16, '#0284c7')} Global Polyglot Execution &amp; CORS Policy</h3>
         <form method="post" action="/ws-admin/public-html?tab=runtime&project={quote(active_proj)}">
           <input type="hidden" name="action" value="save_runtime_settings" />
           <div class="ws-field" style="display:flex;align-items:center;gap:10px;">
@@ -2376,12 +2492,12 @@ def _render_runtime_view(
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin-bottom:16px;">
             {lang_checks}
           </div>
-          <button type="submit" class="ws-btn ws-btn-primary">Save Runtime Policy</button>
+          <button type="submit" class="ws-btn ws-btn-primary">{ui_icon('check', 14)} Save Runtime Policy</button>
         </form>
       </div>
 
       <div class="ws-card">
-        <h3 class="ws-card-title">System Languages, Compilers &amp; Backend Engines</h3>
+        <h3 class="ws-card-title">{ui_icon('server', 16, '#0284c7')} System Languages, Compilers &amp; Backend Engines</h3>
         <div class="ws-table-wrap">
           <table class="ws-table">
             <thead><tr><th>Technology</th><th>Status</th><th>Version</th><th>Path</th><th>Mode</th></tr></thead>
@@ -2391,7 +2507,27 @@ def _render_runtime_view(
       </div>
     </div>
 
-    {f'<div class="ws-card"><h3 class="ws-card-title">Managed Background Services</h3><div class="ws-table-wrap"><table class="ws-table"><thead><tr><th>Project</th><th>Command</th><th>Port</th><th>Status</th><th>Action</th></tr></thead><tbody>{svc_rows}</tbody></table></div></div>' if svc_rows else ''}
+    {f'<div class="ws-card"><h3 class="ws-card-title">{ui_icon("activity", 16, "#0284c7")} Managed Background Services</h3><div class="ws-table-wrap"><table class="ws-table"><thead><tr><th>Project</th><th>Command</th><th>Port</th><th>Status</th><th>Action</th></tr></thead><tbody>{svc_rows}</tbody></table></div></div>' if svc_rows else ''}
+
+    <script>
+      function wsRtSwitch(key) {{
+        ['stack', 'env', 'db'].forEach(function(k) {{
+          var p = document.getElementById('ws_rt_panel_' + k);
+          var b = document.getElementById('ws_rt_tab_' + k);
+          if (p) p.style.display = (k === key) ? 'block' : 'none';
+          if (b) b.classList.toggle('is-active', k === key);
+        }});
+      }}
+      function wsTogglePubRtDb() {{
+        var el = document.getElementById('ws_pub_rt_db_eng');
+        if (!el) return;
+        var v = el.value;
+        var isSql = (v === 'sqlite');
+        document.getElementById('ws_pub_rt_db_file').style.display = isSql ? 'inline-block' : 'none';
+        document.getElementById('ws_pub_rt_tbl').style.display = isSql ? 'inline-block' : 'none';
+        document.getElementById('ws_pub_rt_db_ext').style.display = isSql ? 'none' : 'grid';
+      }}
+    </script>
     """
     return render_admin_shell("Public html Backend & Runtimes", "public-html", body, user, notice, error, active_submenu="runtime")
 
@@ -2625,13 +2761,13 @@ def handle_public_html_admin(
     live_dir_url = get_project_live_url(cur_dir, is_dir=True, cfg=cfg)
 
     mode_badge = {
-        "hybrid": f"Hybrid Mode (Mount: {mount_prefix})",
-        "primary_root": "Primary Web Root (/)",
-        "project_root": f"Project Mount ({cfg.get('default_project') or 'Root'} → {mount_prefix})",
+        "hybrid": f"Hybrid ({mount_prefix})",
+        "primary_root": "Primary Root (/)",
+        "project_root": f"Mount ({cfg.get('default_project') or 'Root'})",
     }.get(mode, mode)
 
     # Breadcrumbs
-    crumb_parts = [f'<a href="/ws-admin/public-html" style="font-weight:700;color:#0f172a;text-decoration:none;">public_html</a>']
+    crumb_parts = ['<a href="/ws-admin/public-html" style="font-weight:700;color:#0f172a;text-decoration:none;">public_html</a>']
     if cur_dir:
         acc = []
         for part in cur_dir.split("/"):
@@ -2642,9 +2778,9 @@ def handle_public_html_admin(
 
     up_dir = "/".join(cur_dir.split("/")[:-1]) if cur_dir else ""
     up_btn = (
-        f'<a href="{esc_url(_admin_dir_url(up_dir))}" class="ws-btn ws-btn-sm">↑ Up One Level</a>'
+        f'<a href="{esc_url(_admin_dir_url(up_dir))}" class="ws-btn ws-btn-sm">{ui_icon("up", 12)} Up Level</a>'
         if cur_dir
-        else '<span class="ws-muted mono">Root: /public_html</span>'
+        else '<span class="ws-muted mono" style="font-size:12px;">Root: /public_html</span>'
     )
 
     total_bytes = sum(e["size_bytes"] for e in entries)
@@ -2657,11 +2793,73 @@ def handle_public_html_admin(
         bindings_by_project.setdefault(b["project"], []).append(b)
 
     from ws_includes.project_db import list_project_databases
+    from ws_compat.public_html_runtime import detect_available_runtimes, list_managed_services
+
     fm_dbs_by_proj: dict[str, list[dict[str, Any]]] = {}
     for pdb in list_project_databases(scope_filter="public_html"):
         pkey = str(pdb.get("project_key") or "")
         if pkey.startswith("pub:"):
             fm_dbs_by_proj.setdefault(pkey[len("pub:"):], []).append(pdb)
+
+    detected_rt = {r["key"]: r for r in detect_available_runtimes()}
+    active_services = list_managed_services()
+    running_svc_count = sum(1 for s in active_services if s.get("running"))
+    ready_rt_count = sum(1 for r in detected_rt.values() if r.get("available"))
+
+    polyglot_cards_html = ""
+    featured_langs = [
+        ("php", "PHP"),
+        ("python", "Python"),
+        ("nodejs", "Node.js"),
+        ("typescript_bun", "TypeScript"),
+        ("go", "Go"),
+        ("ruby", "Ruby"),
+    ]
+    first_proj_folder = next((e["rel_path"] for e in entries if e["is_dir"]), "")
+    rt_manage_href = (
+        f"/ws-admin/public-html?tab=runtime&project={quote(first_proj_folder)}"
+        if first_proj_folder
+        else "/ws-admin/public-html?tab=runtime"
+    )
+    for rkey, rname in featured_langs:
+        rinfo = detected_rt.get(rkey, {})
+        is_avail = bool(rinfo.get("available"))
+        if is_avail:
+            rstatus = f'<span class="ws-status-label ws-status-ok">{ui_icon("check", 12, "#15803d")} Ready</span>'
+        elif rkey == "php":
+            rstatus = f'<span class="ws-status-label ws-status-info">{ui_icon("server", 12, "#0369a1")} Bridge</span>'
+        else:
+            rstatus = f'<span class="ws-status-label ws-status-muted">{ui_icon("pause", 12, "#64748b")} Standby</span>'
+        polyglot_cards_html += f"""
+        <a href="{esc_url(rt_manage_href)}" class="ws-card" style="padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;text-decoration:none;color:inherit;">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+            {tech_icon(rkey, 28)}
+            <div style="min-width:0;">
+              <div style="font-weight:700;font-size:13.5px;color:#0f172a;">{esc_html(rname)}</div>
+              <div class="ws-muted mono" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{esc_html(str(rinfo.get('version') or 'Auto-detect')[:24])}</div>
+            </div>
+          </div>
+          {rstatus}
+        </a>
+        """
+
+    fm_domain_rows = ""
+    for b in all_bindings[:5]:
+        b_state = (
+            f'<span class="ws-status-label ws-status-ok">{ui_icon("check", 12, "#15803d")} Active</span>'
+            if b["enabled"]
+            else f'<span class="ws-status-label ws-status-muted">{ui_icon("pause", 12, "#64748b")} Paused</span>'
+        )
+        fm_domain_rows += (
+            f'<tr>'
+            f'<td><div style="display:flex;align-items:center;gap:7px;">{registrar_icon(b.get("registrar", "custom"), 15)} <strong class="mono" style="font-size:12.5px;">{esc_html(b["host"])}</strong></div></td>'
+            f'<td class="mono" style="font-size:12px;">public_html/{esc_html(b["project"] or "")}</td>'
+            f'<td>{b_state}</td>'
+            f'<td><a href="/?ws_pub_host={quote(b["host"])}" target="_blank" class="ws-btn ws-btn-sm">{ui_icon("external", 12)} Visit</a></td>'
+            f'</tr>'
+        )
+    if not fm_domain_rows:
+        fm_domain_rows = '<tr><td colspan="4" class="ws-muted" style="text-align:center;padding:16px;">No custom domains bound yet. Connect a domain above or in cPanel &amp; Domains.</td></tr>'
 
     rows = ""
     for e in entries:
@@ -2669,89 +2867,87 @@ def handle_public_html_admin(
         proj_bindings = bindings_by_project.get(rel_p, []) if e["is_dir"] else []
         proj_dbs_here = fm_dbs_by_proj.get(rel_p, []) if e["is_dir"] else []
         domain_badges = "".join(
-            f'<span class="mono" style="background:{"#dcfce7" if b["enabled"] else "#f1f5f9"};color:{"#166534" if b["enabled"] else "#64748b"};padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;">🌐 {esc_html(b["host"])}</span>'
-            for b in proj_bindings
+            f'<span class="ws-status-label {"ws-status-ok" if b["enabled"] else "ws-status-muted"} mono" style="font-size:11px;">'
+            f'{registrar_icon(b.get("registrar", "custom"), 12)} {esc_html(b["host"])}</span>'
+            for b in proj_bindings[:2]
         )
         db_badges = "".join(
-            f'<a href="/ws-admin/database?tab=projects&proj_db={quote(d["db_id"])}" class="mono" style="background:#fef3c7;color:#92400e;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;text-decoration:none;">DB: {esc_html(d["db_name"])} ({d["table_count"]} tbl)</a>'
+            f'<a href="/ws-admin/database?tab=projects&ctx=public-html&proj_db={quote(d["db_id"])}" class="ws-status-label ws-status-info mono" style="font-size:11px;text-decoration:none;">'
+            f'{ui_icon("database", 12, "#0369a1")} {esc_html(d["db_name"])} ({d["table_count"]} tbl)</a>'
             if d.get("browsable")
-            else f'<span class="mono" style="background:#fef3c7;color:#92400e;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;">DB: {esc_html(d["engine"].upper())}</span>'
+            else f'<span class="ws-status-label ws-status-warn mono" style="font-size:11px;">{ui_icon("database", 12, "#b45309")} {esc_html(d["engine"].upper())}</span>'
             for d in proj_dbs_here[:1]
         )
+        item_icon = file_type_icon(e["name"], is_dir=e["is_dir"], is_zip=e["is_zip"], size=20)
         name_html = (
-            f'<a href="{esc_url(_admin_dir_url(rel_p))}" style="font-weight:700;color:#0f172a;text-decoration:none;">📁 {esc_html(e["name"])}/</a>'
+            f'<a href="{esc_url(_admin_dir_url(rel_p))}" style="display:inline-flex;align-items:center;gap:8px;font-weight:700;color:#0f172a;text-decoration:none;">'
+            f'{item_icon} <span>{esc_html(e["name"])}/</span></a>'
             if e["is_dir"]
-            else f'<span style="font-weight:600;color:#0f172a;">{"🗜️" if e["is_zip"] else "📄"} {esc_html(e["name"])}</span>'
+            else f'<span style="display:inline-flex;align-items:center;gap:8px;font-weight:600;color:#0f172a;">{item_icon} <span>{esc_html(e["name"])}</span></span>'
         )
-        type_badge = (
-            '<span style="background:#e0f2fe;color:#0369a1;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;">Folder</span>'
-            if e["is_dir"]
-            else (
-                '<span style="background:#fef3c7;color:#b45309;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;">ZIP</span>'
-                if e["is_zip"]
-                else '<span style="background:#f1f5f9;color:#475569;padding:2px 7px;border-radius:4px;font-size:11px;font-weight:600;">File</span>'
-            )
-        )
+        ext_txt = "Folder" if e["is_dir"] else ("ZIP" if e["is_zip"] else (Path(e["name"]).suffix.lstrip(".").upper() or "File"))
+        type_meta = f'<span class="ws-muted mono" style="font-size:11px;">{esc_html(ext_txt)}</span>'
 
-        actions: list[str] = []
+        # Primary compact actions + crisp Dropdown menu
+        primary_btns: list[str] = []
+        menu_items: list[str] = []
+
         if e["is_dir"]:
-            actions.append(f'<a href="{esc_url(_admin_dir_url(rel_p))}" class="ws-btn ws-btn-sm">Open</a>')
-            actions.append(f'<a href="/ws-admin/public-html?tab=runtime&project={quote(rel_p)}" class="ws-btn ws-btn-sm">Runtime</a>')
+            primary_btns.append(f'<a href="{esc_url(_admin_dir_url(rel_p))}" class="ws-btn ws-btn-sm">{ui_icon("folder-open", 12)} Open</a>')
+            primary_btns.append(f'<a href="{esc_url(e["live_url"])}" target="_blank" class="ws-btn ws-btn-sm ws-btn-dark">{ui_icon("external", 12)} View</a>')
+            menu_items.append(f'<a href="/ws-admin/public-html?tab=runtime&project={quote(rel_p)}" class="ws-action-item">{ui_icon("terminal", 14, "#0284c7")} Runtime &amp; Builds</a>')
             first_browsable_pub = next((d for d in proj_dbs_here if d.get("browsable")), None)
             if first_browsable_pub:
-                actions.append(f'<a href="/ws-admin/database?tab=projects&proj_db={quote(first_browsable_pub["db_id"])}" class="ws-btn ws-btn-sm">DB ({len(proj_dbs_here)})</a>')
+                menu_items.append(f'<a href="/ws-admin/database?tab=projects&ctx=public-html&proj_db={quote(first_browsable_pub["db_id"])}" class="ws-action-item">{ui_icon("database", 14, "#15803d")} Project DB ({len(proj_dbs_here)})</a>')
             else:
-                actions.append(f'<a href="/ws-admin/database?tab=projects&target={quote("pub:" + rel_p)}" class="ws-btn ws-btn-sm">+ DB</a>')
-            actions.append(f'<a href="/ws-admin/public-html?tab=settings&bind_project={quote(rel_p)}" class="ws-btn ws-btn-sm">Domain</a>')
-        if e["is_editable"]:
-            actions.append(f'<a href="{esc_url(_admin_dir_url(cur_dir, f"edit={quote(rel_p)}"))}" class="ws-btn ws-btn-sm ws-btn-primary">Edit</a>')
-        if e["is_zip"]:
-            actions.append(
+                menu_items.append(f'<a href="/ws-admin/database?tab=projects&ctx=public-html&target={quote("pub:" + rel_p)}" class="ws-action-item">{ui_icon("database", 14, "#475569")} + Provision Database</a>')
+            menu_items.append(f'<a href="/ws-admin/public-html?tab=settings&bind_project={quote(rel_p)}" class="ws-action-item">{ui_icon("globe", 14, "#475569")} Bind Custom Domain</a>')
+        elif e["is_editable"]:
+            primary_btns.append(f'<a href="{esc_url(_admin_dir_url(cur_dir, f"edit={quote(rel_p)}"))}" class="ws-btn ws-btn-sm ws-btn-primary">{ui_icon("edit", 12)} Edit</a>')
+            primary_btns.append(f'<a href="{esc_url(e["live_url"])}" target="_blank" class="ws-btn ws-btn-sm ws-btn-dark">{ui_icon("external", 12)} View</a>')
+        elif e["is_zip"]:
+            primary_btns.append(
                 f'<form method="post" action="{esc_url(_admin_dir_url(cur_dir))}" style="display:inline;margin:0;">'
                 f'<input type="hidden" name="action" value="extract_zip" />'
                 f'<input type="hidden" name="current_dir" value="{esc_attr(cur_dir)}" />'
                 f'<input type="hidden" name="target_item" value="{esc_attr(rel_p)}" />'
                 f'<input type="hidden" name="extract_mode" value="here" />'
-                f'<button type="submit" class="ws-btn ws-btn-sm">Extract Here</button>'
+                f'<button type="submit" class="ws-btn ws-btn-sm ws-btn-primary">Extract</button>'
                 f'</form>'
             )
-            actions.append(
-                f'<form method="post" action="{esc_url(_admin_dir_url(cur_dir))}" style="display:inline;margin:0;">'
+            menu_items.append(
+                f'<form method="post" action="{esc_url(_admin_dir_url(cur_dir))}" style="margin:0;">'
                 f'<input type="hidden" name="action" value="extract_zip" />'
                 f'<input type="hidden" name="current_dir" value="{esc_attr(cur_dir)}" />'
                 f'<input type="hidden" name="target_item" value="{esc_attr(rel_p)}" />'
                 f'<input type="hidden" name="extract_mode" value="subfolder" />'
-                f'<button type="submit" class="ws-btn ws-btn-sm">Extract Folder</button>'
+                f'<button type="submit" class="ws-action-item">{ui_icon("folder", 14, "#475569")} Extract into Subfolder</button>'
                 f'</form>'
             )
-        if not e["is_dir"]:
-            actions.append(f'<a href="{esc_url(_admin_dir_url(cur_dir, f"download={quote(rel_p)}"))}" class="ws-btn ws-btn-sm">Download</a>')
+        else:
+            primary_btns.append(f'<a href="{esc_url(e["live_url"])}" target="_blank" class="ws-btn ws-btn-sm ws-btn-dark">{ui_icon("external", 12)} View</a>')
 
-        actions.append(f'<a href="{esc_url(e["live_url"])}" target="_blank" class="ws-btn ws-btn-sm ws-btn-dark">View ↗</a>')
-        actions.append(
-            f'<button type="button" class="ws-btn ws-btn-sm" onclick="wsOpenAction(\'rename\', \'{esc_attr(rel_p)}\', \'{esc_attr(e["name"])}\')">Rename/Move</button>'
-        )
-        actions.append(
-            f'<button type="button" class="ws-btn ws-btn-sm" onclick="wsOpenAction(\'compress\', \'{esc_attr(rel_p)}\', \'{esc_attr(e["name"])}.zip\')">Zip</button>'
-        )
-        actions.append(
-            f'<button type="button" class="ws-btn ws-btn-sm" onclick="wsOpenAction(\'chmod\', \'{esc_attr(rel_p)}\', \'{esc_attr(e["perms"])}\')">Chmod</button>'
-        )
-        actions.append(
-            f'<form method="post" action="{esc_url(_admin_dir_url(cur_dir))}" style="display:inline;margin:0;">'
+        if not e["is_dir"]:
+            menu_items.append(f'<a href="{esc_url(_admin_dir_url(cur_dir, f"download={quote(rel_p)}"))}" class="ws-action-item">{ui_icon("download", 14, "#475569")} Download File</a>')
+
+        menu_items.append(f'<button type="button" class="ws-action-item" onclick="wsOpenAction(\'rename\', \'{esc_attr(rel_p)}\', \'{esc_attr(e["name"])}\')">{ui_icon("edit", 14, "#475569")} Rename / Move</button>')
+        menu_items.append(f'<button type="button" class="ws-action-item" onclick="wsOpenAction(\'compress\', \'{esc_attr(rel_p)}\', \'{esc_attr(e["name"])}.zip\')">{ui_icon("box", 14, "#475569")} Compress (.zip)</button>')
+        menu_items.append(f'<button type="button" class="ws-action-item" onclick="wsOpenAction(\'chmod\', \'{esc_attr(rel_p)}\', \'{esc_attr(e["perms"])}\')">{ui_icon("lock", 14, "#475569")} Chmod ({esc_html(e["perms"])})</button>')
+        menu_items.append(
+            f'<form method="post" action="{esc_url(_admin_dir_url(cur_dir))}" style="margin:0;">'
             f'<input type="hidden" name="action" value="delete_item" />'
             f'<input type="hidden" name="current_dir" value="{esc_attr(cur_dir)}" />'
             f'<input type="hidden" name="target_item" value="{esc_attr(rel_p)}" />'
-            f'<button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">Delete</button>'
+            f'<button type="submit" class="ws-action-item is-danger">{ui_icon("trash", 14, "#dc2626")} Delete</button>'
             f'</form>'
         )
 
         rows += f"""
-        <tr>
+        <tr class="ws-fm-row" data-name="{esc_attr(e['name'].lower())}">
           <td>
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
               {name_html}
-              {type_badge}
+              {type_meta}
               {domain_badges}
               {db_badges}
             </div>
@@ -2763,8 +2959,14 @@ def handle_public_html_admin(
             <button type="button" class="mono" style="background:#f1f5f9;border:1px solid #cbd5e1;border-radius:4px;padding:2px 7px;font-size:12px;cursor:pointer;" onclick="wsOpenAction('chmod', '{esc_attr(rel_p)}', '{esc_attr(e['perms'])}')">{esc_html(e['perms'])}</button>
           </td>
           <td>
-            <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
-              {''.join(actions)}
+            <div style="display:flex;gap:6px;align-items:center;">
+              {''.join(primary_btns)}
+              <details class="ws-action-menu">
+                <summary class="ws-btn ws-btn-sm" style="padding:5px 9px;" title="More actions">▾</summary>
+                <div class="ws-action-dropdown">
+                  {''.join(menu_items)}
+                </div>
+              </details>
             </div>
           </td>
         </tr>
@@ -2777,39 +2979,65 @@ def handle_public_html_admin(
         f'<option value="{esc_attr(rk)}">{esc_html(rv["label"])}</option>'
         for rk, rv in DOMAIN_REGISTRARS.items()
     )
+    all_pub_folders = list_all_folders()
+    fm_folder_opts = '<option value="">(Root: public_html/)</option>' + "".join(
+        f'<option value="{esc_attr(f)}">public_html/{esc_html(f)}</option>'
+        for f in all_pub_folders
+    )
 
     body = f"""
     <div class="ws-page-header">
       <div>
-        <h1 class="ws-page-title">Public html — cPanel File Manager</h1>
-        <p class="ws-muted" style="margin:4px 0 0;">Create isolated project folders, write/edit code files, launch React/Laravel/Node/Python apps inside separate folders, and map registrar domains.</p>
+        <h1 class="ws-page-title">{ui_icon('globe', 22, '#0284c7')} Public html — cPanel File Manager &amp; Polyglot Hosting</h1>
+        <p class="ws-muted" style="margin:4px 0 0;">Create isolated project folders, edit source files, launch React/Laravel/Node/Python apps, and map registrar domains.</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-        <span class="mono" style="background:#e0f2fe;color:#0369a1;padding:5px 10px;border-radius:6px;font-size:12px;font-weight:600;">{esc_html(mode_badge)}</span>
-        <a href="{esc_url(live_dir_url)}" target="_blank" class="ws-btn ws-btn-dark">Open Live URL ↗</a>
-        <a href="/ws-admin/public-html?tab=runtime" class="ws-btn ws-btn-primary">Backend &amp; Runtimes</a>
-        <a href="/ws-admin/public-html?tab=settings" class="ws-btn">cPanel &amp; Domains</a>
+        <span class="ws-status-label ws-status-info mono">{ui_icon('server', 13, '#0369a1')} {esc_html(mode_badge)}</span>
+        <a href="{esc_url(live_dir_url)}" target="_blank" class="ws-btn ws-btn-dark">{ui_icon('external', 14)} Open Live URL</a>
       </div>
     </div>
 
-    <div class="ws-tabs">
-      <a href="{esc_url(_admin_dir_url(cur_dir))}" class="ws-tab is-active">File Manager</a>
-      <a href="/ws-admin/public-html?tab=settings" class="ws-tab">cPanel &amp; Domain Settings</a>
-      <a href="/ws-admin/public-html?tab=runtime" class="ws-tab">Backend &amp; Runtimes</a>
+    {public_html_subnav_tabs("files", cur_dir)}
+
+    <div class="ws-grid-3" style="margin-bottom:18px;">
+      <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;">
+        <div>
+          <div class="ws-muted" style="font-size:12.5px;font-weight:600;">Directory Contents</div>
+          <div class="tabular-nums" style="font-size:20px;font-weight:800;margin-top:4px;">{dir_count} folders · {file_count} files</div>
+          <div class="ws-muted mono tabular-nums" style="font-size:11.5px;margin-top:2px;">Total size: {_format_size(total_bytes)}</div>
+        </div>
+        <div class="ws-icon-box" style="background:#eff6ff;color:#0284c7;">{ui_icon('folder-open', 20, '#0284c7')}</div>
+      </div>
+      <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;">
+        <div>
+          <div class="ws-muted" style="font-size:12.5px;font-weight:600;">Polyglot Engines Ready</div>
+          <div class="tabular-nums" style="font-size:20px;font-weight:800;margin-top:4px;">{ready_rt_count} detected</div>
+          <div class="ws-muted tabular-nums" style="font-size:11.5px;margin-top:2px;">{running_svc_count} live managed server{'s' if running_svc_count != 1 else ''}</div>
+        </div>
+        <div class="ws-icon-box" style="background:#f0fdf4;color:#15803d;">{ui_icon('terminal', 20, '#15803d')}</div>
+      </div>
+      <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;">
+        <div>
+          <div class="ws-muted" style="font-size:12.5px;font-weight:600;">Domain Bindings</div>
+          <div class="tabular-nums" style="font-size:20px;font-weight:800;margin-top:4px;">{len(all_bindings)} hosts</div>
+          <div class="ws-muted" style="font-size:11.5px;margin-top:2px;">Per-folder DNS &amp; document roots</div>
+        </div>
+        <div class="ws-icon-box" style="background:#fff7ed;color:#b45309;">{ui_icon('globe', 20, '#b45309')}</div>
+      </div>
     </div>
 
     <!-- cPanel Toolbar -->
     <div class="ws-card" style="padding:14px 18px;margin-bottom:16px;">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="ws-btn ws-btn-primary ws-btn-sm" onclick="wsTogglePanel('panel_new_project')">+ New Project in Folder</button>
-          <button type="button" class="ws-btn ws-btn-sm" onclick="wsTogglePanel('panel_new_file')">+ File</button>
-          <button type="button" class="ws-btn ws-btn-sm" onclick="wsTogglePanel('panel_new_folder')">+ Folder</button>
-          <button type="button" class="ws-btn ws-btn-dark ws-btn-sm" onclick="wsTogglePanel('panel_upload')">Upload Files / ZIP</button>
-          {('<a href="/public_html/demo-live-suite/" target="_blank" class="ws-btn ws-btn-sm">Open Live Demo ↗</a>') if (get_public_html_dir() / "demo-live-suite" / "app.py").is_file() else ''}
+          <button type="button" class="ws-btn ws-btn-primary ws-btn-sm" onclick="wsTogglePanel('panel_new_project')">{ui_icon('plus', 13)} New Project</button>
+          <button type="button" class="ws-btn ws-btn-sm" onclick="wsTogglePanel('panel_new_file')">{ui_icon('file-code', 13)} + File</button>
+          <button type="button" class="ws-btn ws-btn-sm" onclick="wsTogglePanel('panel_new_folder')">{ui_icon('folder', 13)} + Folder</button>
+          <button type="button" class="ws-btn ws-btn-dark ws-btn-sm" onclick="wsTogglePanel('panel_upload')">{ui_icon('upload', 13)} Upload</button>
+          {('<a href="/public_html/demo-live-suite/" target="_blank" class="ws-btn ws-btn-sm">' + ui_icon('external', 13) + ' Live Demo</a>') if (get_public_html_dir() / "demo-live-suite" / "app.py").is_file() else ''}
         </div>
-        <div class="ws-muted mono" style="font-size:12px;">
-          {dir_count} folders · {file_count} files · {_format_size(total_bytes)}
+        <div style="display:flex;align-items:center;gap:8px;">
+          <input id="ws_fm_search" type="search" class="ws-input" style="width:205px;padding:5px 10px;font-size:12.5px;" placeholder="Filter files & folders..." oninput="wsFilterFmRows(this.value)" />
         </div>
       </div>
 
@@ -2901,14 +3129,6 @@ def handle_public_html_admin(
             </div>
             <button type="submit" class="ws-btn ws-btn-primary">Create &amp; Run Project in Folder</button>
           </div>
-          <script>
-            function wsTogglePubNewDb() {{
-              var v = document.getElementById('ws_pub_new_db_eng').value;
-              document.getElementById('ws_pub_new_db_sql_a').style.display = (v === 'sqlite') ? 'block' : 'none';
-              document.getElementById('ws_pub_new_db_sql_b').style.display = (v === 'sqlite') ? 'block' : 'none';
-              document.getElementById('ws_pub_new_db_ext').style.display = (v === 'mysql' || v === 'postgresql' || v === 'mariadb') ? 'grid' : 'none';
-            }}
-          </script>
         </form>
       </div>
 
@@ -2990,12 +3210,12 @@ def handle_public_html_admin(
 
     <!-- Breadcrumb Bar -->
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:#fff;border:1px solid var(--ws-border);border-radius:8px;padding:10px 16px;margin-bottom:16px;">
-      <div class="mono" style="font-size:13px;">{breadcrumb_html}</div>
+      <div class="mono" style="font-size:13px;display:flex;align-items:center;gap:6px;">{ui_icon('folder-open', 16, '#d97706')} {breadcrumb_html}</div>
       <div>{up_btn}</div>
     </div>
 
     <!-- Directory Table -->
-    <div class="ws-table-wrap">
+    <div class="ws-table-wrap" style="margin-bottom:22px;overflow:visible;">
       <table class="ws-table">
         <thead>
           <tr>
@@ -3010,7 +3230,81 @@ def handle_public_html_admin(
       </table>
     </div>
 
+    <!-- Interactive Lower Hosting Workspace: Runtimes & Domains -->
+    <div class="ws-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding-bottom:12px;margin-bottom:16px;border-bottom:1px solid var(--ws-border);">
+        <div class="ws-segmented" role="tablist" aria-label="Hosting workspace">
+          <button type="button" id="ws_fm_tab_rt" class="ws-seg-btn is-active" onclick="wsFmLowerTab('rt')">{ui_icon('terminal', 13)} Polyglot Runtimes</button>
+          <button type="button" id="ws_fm_tab_dom" class="ws-seg-btn" onclick="wsFmLowerTab('dom')">{ui_icon('globe', 13)} Domain Bindings ({len(all_bindings)})</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <a href="{esc_url(rt_manage_href)}" class="ws-btn ws-btn-dark ws-btn-sm">{ui_icon('play', 12)} Manage Runtimes</a>
+          <a href="/ws-admin/database?tab=projects&ctx=public-html" class="ws-btn ws-btn-sm">{ui_icon('database', 12)} Project DBs</a>
+          <a href="/ws-admin/public-html?tab=settings" class="ws-btn ws-btn-sm">{ui_icon('sliders', 12)} Domain Settings</a>
+        </div>
+      </div>
+
+      <div id="ws_fm_lower_rt">
+        <div class="ws-grid-3">
+          {polyglot_cards_html}
+        </div>
+      </div>
+
+      <div id="ws_fm_lower_dom" style="display:none;">
+        <form method="post" action="/ws-admin/public-html?tab=settings" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;align-items:end;padding-bottom:14px;margin-bottom:14px;border-bottom:1px solid var(--ws-border);">
+          <input type="hidden" name="action" value="add_domain_binding" />
+          <input type="hidden" name="bind_type" value="domain" />
+          <div class="ws-field" style="margin:0;">
+            <label class="ws-label">Project Folder</label>
+            <select name="bind_project" class="ws-select mono">{fm_folder_opts}</select>
+          </div>
+          <div class="ws-field" style="margin:0;">
+            <label class="ws-label">Domain Company</label>
+            <select name="registrar" class="ws-select">{reg_opts_fm}</select>
+          </div>
+          <div class="ws-field" style="margin:0;">
+            <label class="ws-label">Domain / Subdomain</label>
+            <input type="text" name="custom_domain" class="ws-input mono" placeholder="e.g. app.yourdomain.com" required />
+          </div>
+          <div>
+            <button type="submit" class="ws-btn ws-btn-dark" style="width:100%;">{ui_icon('plus', 13)} Add Domain</button>
+          </div>
+        </form>
+        <div class="ws-table-wrap">
+          <table class="ws-table">
+            <thead><tr><th>Bound Domain</th><th>Target Folder</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody>{fm_domain_rows}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
     <script>
+      function wsFilterFmRows(q) {{
+        var val = (q || '').trim().toLowerCase();
+        document.querySelectorAll('.ws-fm-row').forEach(function(tr) {{
+          var nm = tr.getAttribute('data-name') || '';
+          tr.style.display = (!val || nm.indexOf(val) !== -1) ? '' : 'none';
+        }});
+      }}
+      function wsFmLowerTab(key) {{
+        var rt = document.getElementById('ws_fm_lower_rt');
+        var dom = document.getElementById('ws_fm_lower_dom');
+        var bRt = document.getElementById('ws_fm_tab_rt');
+        var bDom = document.getElementById('ws_fm_tab_dom');
+        if (rt) rt.style.display = (key === 'rt') ? 'block' : 'none';
+        if (dom) dom.style.display = (key === 'dom') ? 'block' : 'none';
+        if (bRt) bRt.classList.toggle('is-active', key === 'rt');
+        if (bDom) bDom.classList.toggle('is-active', key === 'dom');
+      }}
+      function wsTogglePubNewDb() {{
+        var el = document.getElementById('ws_pub_new_db_eng');
+        if (!el) return;
+        var v = el.value;
+        document.getElementById('ws_pub_new_db_sql_a').style.display = (v === 'sqlite') ? 'block' : 'none';
+        document.getElementById('ws_pub_new_db_sql_b').style.display = (v === 'sqlite') ? 'block' : 'none';
+        document.getElementById('ws_pub_new_db_ext').style.display = (v === 'mysql' || v === 'postgresql' || v === 'mariadb') ? 'grid' : 'none';
+      }}
       function wsTogglePanel(id) {{
         ['panel_new_project', 'panel_new_file', 'panel_new_folder', 'panel_upload', 'panel_item_action'].forEach(function(pid) {{
           var el = document.getElementById(pid);
@@ -3023,7 +3317,7 @@ def handle_public_html_admin(
         }});
       }}
       function wsOpenAction(kind, targetRel, defaultVal) {{
-        ['panel_new_file', 'panel_new_folder', 'panel_upload'].forEach(function(pid) {{
+        ['panel_new_project', 'panel_new_file', 'panel_new_folder', 'panel_upload'].forEach(function(pid) {{
           var el = document.getElementById(pid);
           if (el) el.style.display = 'none';
         }});

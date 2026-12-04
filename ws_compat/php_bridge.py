@@ -288,6 +288,12 @@ def render_classic_php_theme(
 
         def _repl(m: re.Match) -> str:
             code = m.group(1).strip()
+            if "the_framework_landing" in code or "wp_framework_landing" in code:
+                from ws_compat.theme_engine import render_framework_landing_showcase
+                return render_framework_landing_showcase(theme_slug, site_ctx)
+            if "the_public_html_projects" in code or "wp_public_html_projects" in code:
+                from ws_compat.theme_engine import _render_public_html_showcase_html
+                return _render_public_html_showcase_html()
             if "wp_head" in code or "ws_head" in code:
                 head_extra = "\n".join(str(x) for x in do_action("ws_head"))
                 enq_head = render_enqueued_head_assets()

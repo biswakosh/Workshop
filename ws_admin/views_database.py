@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import quote
 
 import ws_config
+from ws_admin.icons import db_engine_icon, ui_icon
 from ws_admin.templates import render_admin_shell
 from ws_includes.db import get_option, init_schema, reset_connections, update_option
 from ws_includes.db_dialects import SUPPORTED_DATABASES, is_driver_available, test_database_connection
@@ -58,6 +59,10 @@ def handle_database_manager(
     current_user: dict[str, Any],
 ) -> tuple[int, str, str, dict[str, str]]:
     tab = str(query.get("tab") or form.get("tab") or "overview")
+    ctx = str(query.get("ctx") or form.get("ctx") or "").strip()
+    if ctx not in ("studio", "public-html"):
+        ctx = ""
+    ctx_qs = f"&ctx={quote(ctx)}" if ctx else ""
     notice = ""
     error = ""
     sql_results: list[dict[str, Any]] = []
@@ -352,31 +357,53 @@ def handle_database_manager(
 
     tabs_bar = f"""
     <div class="ws-tabs" style="margin-bottom:18px;display:flex;gap:4px;flex-wrap:wrap;">
-      <a href="/ws-admin/database?tab=overview" class="ws-tab {'is-active' if tab == 'overview' else ''}" style="white-space:nowrap;">Overview &amp; WP Parity</a>
-      <a href="/ws-admin/database?tab=tables" class="ws-tab {'is-active' if tab == 'tables' else ''}" style="white-space:nowrap;">Tables &amp; Browser (<span class="tabular-nums">{len(tables)}</span>)</a>
-      <a href="/ws-admin/database?tab=projects" class="ws-tab {'is-active' if tab == 'projects' else ''}" style="white-space:nowrap;">Project Databases (<span class="tabular-nums">{len(proj_dbs)}</span>)</a>
-      <a href="/ws-admin/database?tab=schema" class="ws-tab {'is-active' if tab == 'schema' else ''}" style="white-space:nowrap;">Schema Builder</a>
-      <a href="/ws-admin/database?tab=sql" class="ws-tab {'is-active' if tab == 'sql' else ''}" style="white-space:nowrap;">SQL Console</a>
-      <a href="/ws-admin/database?tab=transfer" class="ws-tab {'is-active' if tab == 'transfer' else ''}" style="white-space:nowrap;">Export / Import SQL</a>
+      <a href="/ws-admin/database?tab=overview" class="ws-tab {'is-active' if tab == 'overview' else ''}" style="white-space:nowrap;">{ui_icon('dashboard', 14)} Overview &amp; WP Parity</a>
+      <a href="/ws-admin/database?tab=tables" class="ws-tab {'is-active' if tab == 'tables' else ''}" style="white-space:nowrap;">{ui_icon('layers', 14)} Tables &amp; Browser (<span class="tabular-nums">{len(tables)}</span>)</a>
+      <a href="/ws-admin/database?tab=projects" class="ws-tab {'is-active' if tab == 'projects' else ''}" style="white-space:nowrap;">{ui_icon('database', 14)} Project Databases (<span class="tabular-nums">{len(proj_dbs)}</span>)</a>
+      <a href="/ws-admin/database?tab=schema" class="ws-tab {'is-active' if tab == 'schema' else ''}" style="white-space:nowrap;">{ui_icon('sliders', 14)} Schema Builder</a>
+      <a href="/ws-admin/database?tab=sql" class="ws-tab {'is-active' if tab == 'sql' else ''}" style="white-space:nowrap;">{ui_icon('terminal', 14)} SQL Console</a>
+      <a href="/ws-admin/database?tab=transfer" class="ws-tab {'is-active' if tab == 'transfer' else ''}" style="white-space:nowrap;">{ui_icon('download', 14)} Export / Import SQL</a>
     </div>
     """
 
     content = ""
 
     if tab == "overview":
-        drv_rows = ""
+        short_names = {
+            "sqlite": "SQLite",
+            "mysql": "MySQL",
+            "mariadb": "MariaDB",
+            "postgresql": "PostgreSQL",
+            "mssql": "SQL Server",
+            "oracle": "Oracle",
+        }
+        engine_cards = ""
         for ek, meta in SUPPORTED_DATABASES.items():
             ok = is_driver_available(ek)
             is_cur = active_cfg["engine"] == ek
-            state_txt = "Active Connection" if is_cur else ("Driver Ready" if ok else "Driver Missing")
-            state_clr = "#0284c7" if is_cur else ("#15803d" if ok else "#b91c1c")
-            drv_rows += f"""
-            <tr style="height:40px;">
-              <td style="font-weight:600;">{esc_html(meta['label'])}</td>
-              <td class="mono">{esc_html(meta['driver'])}</td>
-              <td class="mono tabular-nums">{meta['default_port'] or 'Local File'}</td>
-              <td style="font-weight:600;color:{state_clr};">{esc_html(state_txt)}</td>
-            </tr>
+            if is_cur:
+                status_html = f'<span class="ws-status-label ws-status-ok">{ui_icon("check", 12, "#15803d")} Active</span>'
+                card_border = "border-color:#0284c7;background:linear-gradient(180deg,#ffffff 0%,#f0f9ff 100%);"
+                btn_html = f'<a href="/ws-admin/database?tab=tables" class="ws-btn ws-btn-sm ws-btn-dark" style="width:100%;">Manage</a>'
+            elif ok:
+                status_html = f'<span class="ws-status-label ws-status-info">{ui_icon("server", 12, "#0369a1")} Connected / Ready</span>'
+                card_border = ""
+                btn_html = f'<a href="/ws-admin/setup-config?engine={esc_attr(ek)}" class="ws-btn ws-btn-sm" style="width:100%;">Configure</a>'
+            else:
+                status_html = f'<span class="ws-status-label ws-status-warn">{ui_icon("pause", 12, "#b45309")} Driver Missing</span>'
+                card_border = ""
+                btn_html = f'<a href="/ws-admin/setup-config?engine={esc_attr(ek)}" class="ws-btn ws-btn-sm" style="width:100%;">Configure</a>'
+            port_lbl = f":{meta['default_port']}" if meta["default_port"] else "Local File"
+            engine_cards += f"""
+            <div class="ws-card" style="padding:14px;display:flex;flex-direction:column;justify-content:space-between;gap:10px;text-align:center;{card_border}">
+              <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+                {db_engine_icon(ek, 38)}
+                <div style="font-weight:700;font-size:14px;color:#0f172a;">{esc_html(short_names.get(ek, meta['label']))}</div>
+                <div class="mono ws-muted" style="font-size:11px;">{esc_html(meta['driver'])} · {esc_html(port_lbl)}</div>
+                {status_html}
+              </div>
+              {btn_html}
+            </div>
             """
 
         parity_rows = ""
@@ -426,53 +453,65 @@ def handle_database_manager(
 
         conn_target = active_cfg["sqlite_path"] if active_cfg["engine"] == "sqlite" else f"{active_cfg['host']}:{active_cfg['port']}/{active_cfg['database']}"
         content = f"""
+        <div class="ws-card" style="margin-bottom:18px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+            <div>
+              <h3 class="ws-card-title" style="margin:0;">{ui_icon('database', 16, '#0284c7')} Database Engine Selector</h3>
+              <p class="ws-muted" style="margin:3px 0 0;font-size:12.5px;">Select or manage your active database engine across SQLite, MySQL, MariaDB, PostgreSQL, SQL Server &amp; Oracle.</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <a href="/ws-admin/setup-config" class="ws-btn ws-btn-primary ws-btn-sm">{ui_icon('sliders', 13)} Connect / Migrate Database</a>
+              <form method="post" action="/ws-admin/database?tab=overview" style="display:inline;margin:0;">
+                <input type="hidden" name="action" value="sync_schema" />
+                <button type="submit" class="ws-btn ws-btn-sm">{ui_icon('check', 13)} Sync WordPress Schema</button>
+              </form>
+              <a href="/ws-admin/maint/repair" class="ws-btn ws-btn-sm">{ui_icon('shield', 13)} Repair &amp; Optimize</a>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;">
+            {engine_cards}
+          </div>
+        </div>
+
         <div class="ws-grid-4" style="margin-bottom:18px;">
-          <div class="ws-card">
-            <div class="ws-muted">Active Database Engine</div>
-            <div style="font-size:17px;font-weight:700;margin-top:4px;">{esc_html(parity['engine_label'])}</div>
-            <div class="mono ws-muted" style="font-size:12px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc_html(stats['server_version'])} · {esc_html(conn_target)}</div>
+          <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+            <div style="min-width:0;">
+              <div class="ws-muted" style="font-size:12px;font-weight:600;">Active Engine</div>
+              <div style="font-size:16px;font-weight:700;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{esc_html(parity['engine_label'])}</div>
+              <div class="mono ws-muted" style="font-size:11.5px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{esc_html(stats['server_version'])} · {esc_html(conn_target)}</div>
+            </div>
+            {db_engine_icon(active_cfg['engine'], 34)}
           </div>
-          <div class="ws-card">
-            <div class="ws-muted">WordPress Schema Parity</div>
-            <div class="tabular-nums" style="font-size:24px;font-weight:700;color:#15803d;margin-top:4px;">{parity['parity_percent']}%</div>
-            <div class="ws-muted tabular-nums" style="font-size:12px;">{parity['matched_tables']}/{parity['total_tables']} Core Tables · {parity['matched_columns']}/{parity['total_columns']} Columns</div>
+          <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+            <div>
+              <div class="ws-muted" style="font-size:12px;font-weight:600;">WordPress Parity</div>
+              <div class="tabular-nums" style="font-size:24px;font-weight:800;color:#15803d;margin-top:4px;">{parity['parity_percent']}%</div>
+              <div class="ws-muted tabular-nums" style="font-size:11.5px;">{parity['matched_tables']}/{parity['total_tables']} Tables · {parity['matched_columns']}/{parity['total_columns']} Cols</div>
+            </div>
+            <div class="ws-icon-box" style="background:#f0fdf4;color:#15803d;">{ui_icon('check', 20, '#15803d')}</div>
           </div>
-          <div class="ws-card">
-            <div class="ws-muted">Table Prefix &amp; Footprint</div>
-            <div class="mono" style="font-size:22px;font-weight:700;margin-top:4px;">{esc_html(p)}</div>
-            <div class="ws-muted tabular-nums" style="font-size:12px;">Size: {esc_html(stats['storage_size'])}</div>
+          <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+            <div>
+              <div class="ws-muted" style="font-size:12px;font-weight:600;">Prefix &amp; Footprint</div>
+              <div class="mono" style="font-size:21px;font-weight:800;margin-top:4px;">{esc_html(p)}</div>
+              <div class="ws-muted tabular-nums" style="font-size:11.5px;">Size: {esc_html(stats['storage_size'])}</div>
+            </div>
+            <div class="ws-icon-box" style="background:#eff6ff;color:#0284c7;">{ui_icon('layers', 20, '#0284c7')}</div>
           </div>
-          <div class="ws-card">
-            <div class="ws-muted">Managed Tables &amp; Rows</div>
-            <div class="tabular-nums" style="font-size:24px;font-weight:700;margin-top:4px;">{stats['table_count']} <span style="font-size:14px;font-weight:500;color:#64748b;">tables</span></div>
-            <div class="ws-muted tabular-nums" style="font-size:12px;">{stats['total_rows']} total rows stored</div>
+          <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+            <div>
+              <div class="ws-muted" style="font-size:12px;font-weight:600;">Tables &amp; Rows</div>
+              <div class="tabular-nums" style="font-size:24px;font-weight:800;margin-top:4px;">{stats['table_count']} <span style="font-size:13px;font-weight:500;color:#64748b;">tbl</span></div>
+              <div class="ws-muted tabular-nums" style="font-size:11.5px;">{stats['total_rows']} total rows</div>
+            </div>
+            <div class="ws-icon-box" style="background:#f8fafc;color:#475569;">{ui_icon('database', 20, '#475569')}</div>
           </div>
         </div>
 
         {prof_section}
 
-        <div class="ws-card" style="margin-bottom:18px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
-            <h3 class="ws-card-title" style="margin:0;">Supported Database Drivers</h3>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <a href="/ws-admin/setup-config" class="ws-btn ws-btn-primary">Connect / Migrate Database</a>
-              <form method="post" action="/ws-admin/database?tab=overview" style="display:inline;margin:0;">
-                <input type="hidden" name="action" value="sync_schema" />
-                <button type="submit" class="ws-btn">Sync WordPress Schema</button>
-              </form>
-              <a href="/ws-admin/maint/repair" class="ws-btn">Repair &amp; Optimize</a>
-            </div>
-          </div>
-          <div class="ws-table-wrap">
-            <table class="ws-table">
-              <thead><tr><th>Engine</th><th>Python Driver</th><th>Default Port</th><th>Status</th></tr></thead>
-              <tbody>{drv_rows}</tbody>
-            </table>
-          </div>
-        </div>
-
         <div class="ws-card">
-          <h3 class="ws-card-title">WordPress 6.x Core Schema Parity Audit ({parity['matched_tables']}/{parity['total_tables']} Matched)</h3>
+          <h3 class="ws-card-title">{ui_icon('shield', 16, '#15803d')} WordPress 6.x Core Schema Parity Audit ({parity['matched_tables']}/{parity['total_tables']} Matched)</h3>
           <div class="ws-table-wrap">
             <table class="ws-table">
               <thead><tr><th>WordPress Table</th><th>Active Table</th><th>Columns Matched</th><th>Status</th></tr></thead>
@@ -812,7 +851,7 @@ def handle_database_manager(
 
         content = f"""
         <div class="ws-card">
-          <h3 class="ws-card-title">Interactive SQL Console ({esc_html(parity['engine_label'])})</h3>
+          <h3 class="ws-card-title">{ui_icon('terminal', 16, '#0284c7')} Interactive SQL Console ({esc_html(parity['engine_label'])})</h3>
           <p class="ws-muted">Execute single or batched SQL queries directly on your active database. Active prefix: <code class="mono">{esc_html(p)}</code>.</p>
           <form method="post" action="/ws-admin/database?tab=sql">
             <input type="hidden" name="action" value="run_sql" />
@@ -821,8 +860,8 @@ def handle_database_manager(
               <button type="button" class="ws-btn ws-btn-sm" onclick="setSqlQuery('SELECT option_name, option_value FROM {p}options ORDER BY option_id ASC LIMIT 30;')">List Options</button>
               <button type="button" class="ws-btn ws-btn-sm" onclick="setSqlQuery('SELECT ID, user_login, user_email, user_role FROM {p}users;')">List Users</button>
             </div>
-            <textarea id="ws-sql-input" name="sql_query" class="ws-textarea mono" rows="7" style="font-size:13px;">{esc_html(sample_sql)}</textarea>
-            <button type="submit" class="ws-btn ws-btn-primary" style="margin-top:10px;">Execute SQL</button>
+            <textarea id="ws-sql-input" name="sql_query" class="ws-textarea mono" rows="7" style="font-size:13px;background:#0f172a;color:#e2e8f0;border-color:#1e293b;padding:14px;">{esc_html(sample_sql)}</textarea>
+            <button type="submit" class="ws-btn ws-btn-primary" style="margin-top:10px;">{ui_icon('play', 14)} Execute SQL</button>
           </form>
           {hist_html}
         </div>
@@ -839,26 +878,43 @@ def handle_database_manager(
             for t in all_targets
         )
 
+        studio_db_cnt = sum(1 for d in proj_dbs if str(d.get("project_key") or "").startswith("studio:"))
+        pub_db_cnt = sum(1 for d in proj_dbs if str(d.get("project_key") or "").startswith("pub:"))
+        initial_scope = "studio" if ctx == "studio" else ("public_html" if ctx == "public-html" else "all")
+
         db_rows = ""
         for pdb in proj_dbs:
+            pkey = str(pdb.get("project_key") or "")
+            row_scope = "studio" if pkey.startswith("studio:") else ("public_html" if pkey.startswith("pub:") else "other")
+            row_hidden = initial_scope != "all" and row_scope != initial_scope
             sz_lbl = f"{round(pdb['size_bytes'] / 1024, 1)} KB" if pdb["size_bytes"] >= 1024 else (f"{pdb['size_bytes']} B" if pdb["browsable"] else "External")
             env_lbl = "Wired in .env" if pdb["env_wired"] else "Local file"
             is_sel = selected_proj_db == pdb["db_id"]
             if pdb["browsable"]:
                 act_btns = f"""
-                <a href="/ws-admin/database?tab=projects&proj_db={quote(pdb['db_id'])}" class="ws-btn ws-btn-sm {'ws-btn-primary' if is_sel else ''}">Open Studio</a>
-                <a href="/ws-admin/database?tab=projects&export_proj_db={quote(pdb['db_id'])}" class="ws-btn ws-btn-sm">Export .SQL</a>
-                <form method="post" action="/ws-admin/database?tab=projects" style="display:inline;margin:0;" onsubmit="return confirm('Delete this project SQLite file?');">
+                <a href="/ws-admin/database?tab=projects{ctx_qs}&proj_db={quote(pdb['db_id'])}" class="ws-btn ws-btn-sm {'ws-btn-primary' if is_sel else 'ws-btn-dark'}">{ui_icon('terminal', 12)} Open Studio</a>
+                <a href="/ws-admin/database?tab=projects{ctx_qs}&export_proj_db={quote(pdb['db_id'])}" class="ws-btn ws-btn-sm">{ui_icon('download', 12)} .SQL</a>
+                <form method="post" action="/ws-admin/database?tab=projects{ctx_qs}" style="display:inline;margin:0;" onsubmit="return confirm('Delete this project SQLite file?');">
                   <input type="hidden" name="action" value="delete_project_db" />
+                  <input type="hidden" name="ctx" value="{esc_attr(ctx)}" />
                   <input type="hidden" name="proj_db" value="{esc_attr(pdb['db_id'])}" />
-                  <button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">Delete</button>
+                  <button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">{ui_icon('trash', 12)}</button>
                 </form>
                 """
             else:
-                act_btns = f'<a href="{esc_url(pdb["manage_url"])}" class="ws-btn ws-btn-sm">Edit .env</a>'
+                act_btns = f'<a href="{esc_url(pdb["manage_url"])}" class="ws-btn ws-btn-sm">{ui_icon("sliders", 12)} Edit .env</a>'
+            hay = f"{pdb['scope_label']} {pdb['project_name']} {pdb['folder_display']} {pdb['db_name']} {pdb['engine']}".lower()
             db_rows += f"""
-            <tr style="height:42px;">
-              <td><strong>{esc_html(pdb['scope_label'])}</strong> · {esc_html(pdb['project_name'])}<div class="ws-muted mono" style="font-size:11.5px;">{esc_html(pdb['folder_display'])}</div></td>
+            <tr class="ws-pdb-row" data-scope="{esc_attr(row_scope)}" data-search="{esc_attr(hay)}" style="height:46px;{'display:none;' if row_hidden else ''}{'background:#f0f9ff;' if is_sel else ''}">
+              <td>
+                <div style="display:flex;align-items:center;gap:10px;">
+                  {db_engine_icon(pdb['engine'], 28)}
+                  <div>
+                    <div><strong>{esc_html(pdb['scope_label'])}</strong> · {esc_html(pdb['project_name'])}</div>
+                    <div class="ws-muted mono" style="font-size:11.5px;">{esc_html(pdb['folder_display'])}</div>
+                  </div>
+                </div>
+              </td>
               <td class="mono" style="font-size:12.5px;">{esc_html(pdb['db_name'])}<div class="ws-muted" style="font-size:11.5px;">{esc_html(pdb['engine'].upper())} · {esc_html(env_lbl)}</div></td>
               <td class="mono tabular-nums">{pdb['table_count'] if pdb['browsable'] else '—'}</td>
               <td class="mono tabular-nums">{esc_html(sz_lbl)}</td>
@@ -875,7 +931,7 @@ def handle_database_manager(
                 ptables = list_project_tables(sel_db_path)
                 sel_tbl = str(query.get("ptable") or form.get("proj_table") or (ptables[0]["name"] if ptables else ""))
                 ptbl_nav = "".join(
-                    f'<a href="/ws-admin/database?tab=projects&proj_db={quote(selected_proj_db)}&ptable={quote(t["name"])}" '
+                    f'<a href="/ws-admin/database?tab=projects{ctx_qs}&proj_db={quote(selected_proj_db)}&ptable={quote(t["name"])}" '
                     f'style="display:flex;justify-content:space-between;padding:7px 10px;border-radius:6px;text-decoration:none;font-size:13px;'
                     f'{"background:#e0f2fe;color:#0369a1;font-weight:700;" if sel_tbl == t["name"] else "color:#334155;"}" class="mono">'
                     f'<span>{esc_html(t["name"])}</span><span class="tabular-nums">{t["rows"]}</span></a>'
@@ -897,8 +953,9 @@ def handle_database_manager(
                         if pk_c:
                             del_td = f"""
                             <td>
-                              <form method="post" action="/ws-admin/database?tab=projects&proj_db={quote(selected_proj_db)}&ptable={quote(sel_tbl)}" style="margin:0;">
+                              <form method="post" action="/ws-admin/database?tab=projects{ctx_qs}&proj_db={quote(selected_proj_db)}&ptable={quote(sel_tbl)}" style="margin:0;">
                                 <input type="hidden" name="action" value="proj_delete_row" />
+                                <input type="hidden" name="ctx" value="{esc_attr(ctx)}" />
                                 <input type="hidden" name="proj_db" value="{esc_attr(selected_proj_db)}" />
                                 <input type="hidden" name="proj_table" value="{esc_attr(sel_tbl)}" />
                                 <input type="hidden" name="pk_col" value="{esc_attr(pk_c)}" />
@@ -925,13 +982,15 @@ def handle_database_manager(
                       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                         <form method="get" action="/ws-admin/database" style="display:flex;gap:6px;margin:0;">
                           <input type="hidden" name="tab" value="projects" />
+                          {f'<input type="hidden" name="ctx" value="{esc_attr(ctx)}" />' if ctx else ''}
                           <input type="hidden" name="proj_db" value="{esc_attr(selected_proj_db)}" />
                           <input type="hidden" name="ptable" value="{esc_attr(sel_tbl)}" />
                           <input type="search" name="ps" value="{esc_attr(p_search)}" class="ws-input" style="padding:4px 10px;font-size:12.5px;" placeholder="Filter rows..." />
                           <button type="submit" class="ws-btn ws-btn-sm">Search</button>
                         </form>
-                        <form method="post" action="/ws-admin/database?tab=projects&proj_db={quote(selected_proj_db)}" style="margin:0;" onsubmit="return confirm('Drop table {esc_attr(sel_tbl)}?');">
+                        <form method="post" action="/ws-admin/database?tab=projects{ctx_qs}&proj_db={quote(selected_proj_db)}" style="margin:0;" onsubmit="return confirm('Drop table {esc_attr(sel_tbl)}?');">
                           <input type="hidden" name="action" value="proj_drop_table" />
+                          <input type="hidden" name="ctx" value="{esc_attr(ctx)}" />
                           <input type="hidden" name="proj_db" value="{esc_attr(selected_proj_db)}" />
                           <input type="hidden" name="proj_table" value="{esc_attr(sel_tbl)}" />
                           <button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">Drop Table</button>
@@ -943,8 +1002,9 @@ def handle_database_manager(
                     </div>
                     <details style="margin-top:12px;border:1px solid #e2e8f0;border-radius:6px;padding:10px;background:#f8fafc;">
                       <summary style="font-weight:700;cursor:pointer;font-size:13px;">+ Insert Row into {esc_html(sel_tbl)}</summary>
-                      <form method="post" action="/ws-admin/database?tab=projects&proj_db={quote(selected_proj_db)}&ptable={quote(sel_tbl)}" style="margin-top:10px;">
+                      <form method="post" action="/ws-admin/database?tab=projects{ctx_qs}&proj_db={quote(selected_proj_db)}&ptable={quote(sel_tbl)}" style="margin-top:10px;">
                         <input type="hidden" name="action" value="proj_insert_row" />
+                        <input type="hidden" name="ctx" value="{esc_attr(ctx)}" />
                         <input type="hidden" name="proj_db" value="{esc_attr(selected_proj_db)}" />
                         <input type="hidden" name="proj_table" value="{esc_attr(sel_tbl)}" />
                         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;">{ins_fields}</div>
@@ -965,14 +1025,17 @@ def handle_database_manager(
                 sample_psql = proj_sql_input or (f"SELECT * FROM {sel_tbl} LIMIT 25;" if sel_tbl else "SELECT name FROM sqlite_master WHERE type='table';")
                 inspector_html = f"""
                 <div class="ws-card" style="margin-bottom:20px;">
-                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
-                    <div>
-                      <h3 class="ws-card-title" style="margin:0;">Project SQLite Studio — {esc_html(sel_tgt['scope_label'])}: {esc_html(sel_tgt['name'])} (<span class="mono">{esc_html(sel_rel)}</span>)</h3>
-                      <div class="ws-muted mono" style="font-size:12px;margin-top:2px;">{esc_html(str(sel_db_path))}</div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid #e2e8f0;">
+                    <div style="display:flex;align-items:center;gap:10px;">
+                      {db_engine_icon('sqlite', 34)}
+                      <div>
+                        <h3 class="ws-card-title" style="margin:0;border:none;padding:0;">Project SQLite Studio — {esc_html(sel_tgt['scope_label'])}: {esc_html(sel_tgt['name'])} (<span class="mono">{esc_html(sel_rel)}</span>)</h3>
+                        <div class="ws-muted mono" style="font-size:12px;margin-top:2px;">{esc_html(str(sel_db_path))}</div>
+                      </div>
                     </div>
                     <div style="display:flex;gap:8px;">
-                      <a href="/ws-admin/database?tab=projects&export_proj_db={quote(selected_proj_db)}" class="ws-btn ws-btn-sm">Export .SQL Dump</a>
-                      <a href="/ws-admin/database?tab=projects" class="ws-btn ws-btn-sm">Close Studio</a>
+                      <a href="/ws-admin/database?tab=projects{ctx_qs}&export_proj_db={quote(selected_proj_db)}" class="ws-btn ws-btn-sm">{ui_icon('download', 13)} Export .SQL</a>
+                      <a href="/ws-admin/database?tab=projects{ctx_qs}" class="ws-btn ws-btn-sm">Close Studio</a>
                     </div>
                   </div>
                   <div style="display:grid;grid-template-columns:250px minmax(0,1fr);gap:18px;align-items:start;">
@@ -981,8 +1044,9 @@ def handle_database_manager(
                       <div style="display:grid;gap:4px;margin-bottom:16px;">{ptbl_nav}</div>
                       <details style="border:1px solid #e2e8f0;border-radius:6px;padding:10px;background:#f8fafc;">
                         <summary style="font-weight:700;cursor:pointer;font-size:12.5px;">+ Create New Table</summary>
-                        <form method="post" action="/ws-admin/database?tab=projects&proj_db={quote(selected_proj_db)}" style="margin-top:8px;">
+                        <form method="post" action="/ws-admin/database?tab=projects{ctx_qs}&proj_db={quote(selected_proj_db)}" style="margin-top:8px;">
                           <input type="hidden" name="action" value="proj_create_table" />
+                          <input type="hidden" name="ctx" value="{esc_attr(ctx)}" />
                           <input type="hidden" name="proj_db" value="{esc_attr(selected_proj_db)}" />
                           <div class="ws-field"><label class="ws-label" style="font-size:11.5px;">Table Name</label><input class="ws-input mono" type="text" name="proj_table_name" placeholder="orders" required /></div>
                           <div id="ws-proj-cols" style="display:grid;gap:6px;margin-bottom:8px;">
@@ -995,17 +1059,22 @@ def handle_database_manager(
                       </details>
                     </div>
                     <div style="min-width:0;">
-                      {tbl_view}
-                      <div style="margin-top:18px;padding-top:14px;border-top:1px solid #e2e8f0;">
-                        <strong style="font-size:13.5px;display:block;margin-bottom:6px;">Run SQL Query on {esc_html(sel_rel)}</strong>
-                        <form method="post" action="/ws-admin/database?tab=projects&proj_db={quote(selected_proj_db)}&ptable={quote(sel_tbl)}">
+                      <div style="margin-bottom:16px;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                          <strong style="font-size:13.5px;display:inline-flex;align-items:center;gap:6px;">{ui_icon('terminal', 14, '#0284c7')} SQL Query — <span class="mono">{esc_html(sel_rel)}</span></strong>
+                        </div>
+                        <form method="post" action="/ws-admin/database?tab=projects{ctx_qs}&proj_db={quote(selected_proj_db)}&ptable={quote(sel_tbl)}">
                           <input type="hidden" name="action" value="run_proj_sql" />
+                          <input type="hidden" name="ctx" value="{esc_attr(ctx)}" />
                           <input type="hidden" name="proj_db" value="{esc_attr(selected_proj_db)}" />
                           <input type="hidden" name="proj_table" value="{esc_attr(sel_tbl)}" />
-                          <textarea name="proj_sql_query" rows="4" class="ws-textarea mono" style="font-size:12.5px;">{esc_html(sample_psql)}</textarea>
-                          <button type="submit" class="ws-btn ws-btn-primary ws-btn-sm" style="margin-top:8px;">Execute Project SQL</button>
+                          <textarea name="proj_sql_query" rows="4" class="ws-textarea mono" style="font-size:12.5px;background:#0f172a;color:#e2e8f0;border-color:#1e293b;padding:12px;">{esc_html(sample_psql)}</textarea>
+                          <button type="submit" class="ws-btn ws-btn-primary ws-btn-sm" style="margin-top:8px;">{ui_icon('play', 13)} Execute SQL</button>
                         </form>
                         {psql_res_html}
+                      </div>
+                      <div style="padding-top:14px;border-top:1px solid #e2e8f0;">
+                        {tbl_view}
                       </div>
                     </div>
                   </div>
@@ -1022,12 +1091,38 @@ def handle_database_manager(
                 """
 
         content = f"""
+        <div class="ws-grid-3" style="margin-bottom:20px;">
+          <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;">
+            <div>
+              <div class="ws-muted" style="font-size:12.5px;font-weight:600;">Total Project Databases</div>
+              <div class="tabular-nums" style="font-size:22px;font-weight:800;margin-top:4px;">{len(proj_dbs)}</div>
+            </div>
+            <div class="ws-icon-box" style="background:#eff6ff;color:#0284c7;">{ui_icon('database', 20, '#0284c7')}</div>
+          </div>
+          <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;">
+            <div>
+              <div class="ws-muted" style="font-size:12.5px;font-weight:600;">Studio App Databases</div>
+              <div class="tabular-nums" style="font-size:22px;font-weight:800;margin-top:4px;">{studio_db_cnt}</div>
+            </div>
+            <div class="ws-icon-box" style="background:#f0fdf4;color:#15803d;">{ui_icon('studio', 20, '#15803d')}</div>
+          </div>
+          <div class="ws-card" style="display:flex;justify-content:space-between;align-items:center;padding:14px 18px;">
+            <div>
+              <div class="ws-muted" style="font-size:12.5px;font-weight:600;">Public html Databases</div>
+              <div class="tabular-nums" style="font-size:22px;font-weight:800;margin-top:4px;">{pub_db_cnt}</div>
+            </div>
+            <div class="ws-icon-box" style="background:#fff7ed;color:#b45309;">{ui_icon('globe', 20, '#b45309')}</div>
+          </div>
+        </div>
+
         {inspector_html}
+
         <div class="ws-card" style="margin-bottom:20px;">
-          <h3 class="ws-card-title">Create or Connect Database for a Studio / Public html Project</h3>
+          <h3 class="ws-card-title">{ui_icon('plus', 16, '#0284c7')} Create or Connect Database for a Studio / Public html Project</h3>
           <p class="ws-muted" style="margin-bottom:14px;">Provision an isolated SQLite database inside any project folder or wire external MySQL / PostgreSQL / MariaDB credentials directly into its <code class="mono">.env</code>.</p>
-          <form method="post" action="/ws-admin/database?tab=projects">
+          <form method="post" action="/ws-admin/database?tab=projects{ctx_qs}">
             <input type="hidden" name="action" value="create_project_db" />
+            <input type="hidden" name="ctx" value="{esc_attr(ctx)}" />
             <div class="ws-grid-2">
               <div class="ws-field">
                 <label class="ws-label" for="pdb_target">Target Project (Studio or Public html)</label>
@@ -1074,12 +1169,22 @@ def handle_database_manager(
                 </div>
               </div>
             </div>
-            <button type="submit" class="ws-btn ws-btn-primary">Create &amp; Wire Project Database</button>
+            <button type="submit" class="ws-btn ws-btn-primary">{ui_icon('plus', 14)} Create &amp; Wire Project Database</button>
           </form>
         </div>
 
         <div class="ws-card">
-          <h3 class="ws-card-title">All Studio &amp; Public html Project Databases ({len(proj_dbs)})</h3>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
+            <h3 class="ws-card-title" style="margin:0;border:none;padding:0;">{ui_icon('database', 16, '#0284c7')} Provisioned Project Databases</h3>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <input id="ws_pdb_search" type="search" class="ws-input" style="width:195px;padding:6px 10px;font-size:12.5px;" placeholder="Filter projects, files..." oninput="wsFilterProjDbs()" />
+              <div class="ws-segmented" role="tablist" aria-label="Filter databases by scope">
+                <button type="button" class="ws-seg-btn{' is-active' if initial_scope == 'all' else ''}" data-pdb-scope="all" onclick="wsSetPdbScope(this)">All ({len(proj_dbs)})</button>
+                <button type="button" class="ws-seg-btn{' is-active' if initial_scope == 'studio' else ''}" data-pdb-scope="studio" onclick="wsSetPdbScope(this)">Studio ({studio_db_cnt})</button>
+                <button type="button" class="ws-seg-btn{' is-active' if initial_scope == 'public_html' else ''}" data-pdb-scope="public_html" onclick="wsSetPdbScope(this)">Public html ({pub_db_cnt})</button>
+              </div>
+            </div>
+          </div>
           <div class="ws-table-wrap">
             <table class="ws-table">
               <thead><tr><th>Project &amp; Folder</th><th>Database / Engine</th><th>Tables</th><th>Size</th><th>Actions</th></tr></thead>
@@ -1088,6 +1193,25 @@ def handle_database_manager(
           </div>
         </div>
         <script>
+          var wsCurPdbScope = '{initial_scope}';
+          function wsSetPdbScope(btn) {{
+            wsCurPdbScope = btn.getAttribute('data-pdb-scope') || 'all';
+            document.querySelectorAll('[data-pdb-scope]').forEach(function(b) {{
+              b.classList.toggle('is-active', b === btn);
+            }});
+            wsFilterProjDbs();
+          }}
+          function wsFilterProjDbs() {{
+            var qEl = document.getElementById('ws_pdb_search');
+            var q = qEl ? qEl.value.trim().toLowerCase() : '';
+            document.querySelectorAll('.ws-pdb-row').forEach(function(tr) {{
+              var sc = tr.getAttribute('data-scope') || '';
+              var hay = tr.getAttribute('data-search') || '';
+              var okS = (wsCurPdbScope === 'all' || sc === wsCurPdbScope);
+              var okQ = (!q || hay.indexOf(q) !== -1);
+              tr.style.display = (okS && okQ) ? '' : 'none';
+            }});
+          }}
           function toggleProjDbMode(val) {{
             var isSq = val === 'sqlite';
             document.getElementById('pdb-sqlite-fields').style.display = isSq ? 'grid' : 'none';
@@ -1146,27 +1270,62 @@ def handle_database_manager(
         </div>
         """
 
-    body = f"""
-    <div class="ws-page-header">
-      <div>
-        <h1 class="ws-page-title">Database Manager</h1>
-        <div class="ws-muted" style="margin-top:2px;">{esc_html(parity['engine_label'])} · Prefix <code class="mono">{esc_html(p)}</code> · {parity['matched_tables']}/{parity['total_tables']} WordPress Core Tables</div>
-      </div>
-      <div style="display:flex;gap:8px;">
-        <a href="/ws-admin/setup-config" class="ws-btn">Connect / Switch DB</a>
-        <a href="/ws-admin/maint/repair" class="ws-btn">Repair &amp; Optimize</a>
-      </div>
-    </div>
-    {tabs_bar}
-    {content}
-    """
-    ctx = str(query.get("ctx", "")).strip()
     if tab == "projects" and ctx == "studio":
+        from ws_admin.views_app_studio import studio_subnav_tabs
+
+        body = f"""
+        <div class="ws-page-header">
+          <div>
+            <h1 class="ws-page-title">{ui_icon('database', 22, '#0284c7')} Studio — Project Databases &amp; SQL Studio</h1>
+            <p class="ws-muted" style="margin:4px 0 0;">Manage isolated SQLite files, external DB connections, schemas, and live SQL queries for Studio applications.</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a href="/ws-admin/database?tab=projects" class="ws-btn">{ui_icon('sliders', 14)} Full Database Manager ↗</a>
+            <a href="/ws-admin/app-studio" class="ws-btn ws-btn-dark">{ui_icon('studio', 14)} Apps &amp; Runtime</a>
+          </div>
+        </div>
+        {studio_subnav_tabs("project-dbs")}
+        {content}
+        """
         menu_key, sub_key = "app-studio", "project-dbs"
+        page_title_txt = "Studio — Project Databases"
     elif tab == "projects" and ctx == "public-html":
+        from ws_admin.views_public_html import public_html_subnav_tabs
+
+        body = f"""
+        <div class="ws-page-header">
+          <div>
+            <h1 class="ws-page-title">{ui_icon('database', 22, '#0284c7')} Public html — Project Databases &amp; SQL Studio</h1>
+            <p class="ws-muted" style="margin:4px 0 0;">Manage per-folder SQLite databases, external DB credentials, and live SQL tables inside <code class="mono">public_html</code>.</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <a href="/ws-admin/database?tab=projects" class="ws-btn">{ui_icon('sliders', 14)} Full Database Manager ↗</a>
+            <a href="/ws-admin/public-html" class="ws-btn ws-btn-dark">{ui_icon('folder', 14)} File Manager</a>
+          </div>
+        </div>
+        {public_html_subnav_tabs("pub-dbs")}
+        {content}
+        """
         menu_key, sub_key = "public-html", "pub-dbs"
+        page_title_txt = "Public html — Project Databases"
     else:
+        body = f"""
+        <div class="ws-page-header">
+          <div>
+            <h1 class="ws-page-title">{db_engine_icon(active_cfg['engine'], 28)} Database Manager</h1>
+            <div class="ws-muted" style="margin-top:2px;">{esc_html(parity['engine_label'])} · Prefix <code class="mono">{esc_html(p)}</code> · {parity['matched_tables']}/{parity['total_tables']} WordPress Core Tables</div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <a href="/ws-admin/setup-config" class="ws-btn">{ui_icon('sliders', 14)} Connect / Switch DB</a>
+            <a href="/ws-admin/maint/repair" class="ws-btn">{ui_icon('shield', 14)} Repair &amp; Optimize</a>
+          </div>
+        </div>
+        {tabs_bar}
+        {content}
+        """
         menu_key, sub_key = "tools", "database"
+        page_title_txt = "Database Manager"
+
     return 200, "text/html; charset=utf-8", render_admin_shell(
-        "Database Manager", menu_key, body, current_user, notice, error, active_submenu=sub_key
+        page_title_txt, menu_key, body, current_user, notice, error, active_submenu=sub_key
     ), {}

@@ -1,5 +1,6 @@
 {
   "name": "Workshop CMS",
   "description": "Workshop — Open-source Python & Django-style Content Management System with full WordPress theme and plugin compatibility.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
