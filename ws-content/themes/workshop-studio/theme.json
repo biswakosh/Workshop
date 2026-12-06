@@ -16,8 +16,8 @@
     },
     "typography": {
       "fontFamilies": [
-        { "slug": "heading", "name": "Plus Jakarta Sans", "fontFamily": "'Plus Jakarta Sans', system-ui, sans-serif" },
-        { "slug": "body", "name": "DM Sans", "fontFamily": "'DM Sans', system-ui, sans-serif" }
+        { "slug": "heading", "name": "Plus Jakarta Sans", "fontFamily": "'Plus Jakarta Sans', 'Inter', system-ui, sans-serif" },
+        { "slug": "body", "name": "Inter", "fontFamily": "'Inter', system-ui, -apple-system, sans-serif" }
       ]
     }
   },
@@ -27,7 +27,7 @@
       "text": "#0F172A"
     },
     "typography": {
-      "fontFamily": "'DM Sans', system-ui, sans-serif"
+      "fontFamily": "'Inter', system-ui, -apple-system, sans-serif"
     }
   }
 }

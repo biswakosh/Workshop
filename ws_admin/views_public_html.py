@@ -50,7 +50,7 @@ DEFAULT_PUBLIC_HTML_SETTINGS: dict[str, Any] = {
     "default_project": "",
     "direct_root_access": True,
     "index_files": "index.html, index.htm, index.php, default.html",
-    "directory_listing": True,
+    "directory_listing": False,
     "spa_fallback": False,
     "show_on_homepage": True,
     "auto_extract_zip": True,
@@ -73,6 +73,7 @@ RESERVED_CMS_PREFIXES = (
     "/wp-content",
     "/ws-includes",
     "/wp-includes",
+    "/public-html",
     "/apps",
     "/ws-cron",
     "/wp-cron",
@@ -565,10 +566,15 @@ def ensure_demo_public_html_project() -> None:
 def match_domain_binding(
     req_headers: dict[str, str] | None,
     query: dict[str, str] | None = None,
+    allow_query_override: bool = False,
 ) -> dict[str, Any] | None:
     ensure_demo_public_html_project()
     q = query or {}
-    override_host = _normalize_hostname(str(q.get("ws_pub_host") or q.get("ws_domain") or ""))
+    override_host = (
+        _normalize_hostname(str(q.get("ws_pub_host") or q.get("ws_domain") or ""))
+        if allow_query_override
+        else ""
+    )
     header_host = ""
     if req_headers:
         raw_host = req_headers.get("x-forwarded-host") or req_headers.get("host") or ""
@@ -1478,16 +1484,30 @@ def serve_public_html_request(
     if not ok_rel:
         return 403, "text/plain; charset=utf-8", "Forbidden", {}
 
+    from ws_includes.source_guard import (
+        BLOCKED_SENSITIVE_FILENAMES,
+        is_admin_console_user,
+        is_protected_source_path,
+    )
+
+    is_admin = is_admin_console_user(current_user)
+
     if clean_rel:
         parts = clean_rel.split("/")
         if any(
             (part.startswith(".") and part != ".well-known")
-            or part in ("__pycache__", ".venv", "node_modules", ".pylibs")
+            or part.lower() in (
+                "__pycache__", ".venv", "venv", "node_modules", ".pylibs",
+                "vendor", "ws_vendor", "database", "routes", "resources",
+                "config", "android", "ios", "tests", "__tests__", "storage",
+            )
             for part in parts
         ):
-            return 403, "text/plain; charset=utf-8", "403 Forbidden: Access to hidden or internal runtime files is denied.", {}
-        if clean_rel.lower().endswith((".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm")):
-            return 403, "text/plain; charset=utf-8", "403 Forbidden: Direct download of database files is denied.", {}
+            return 403, "text/plain; charset=utf-8", "403 Forbidden: Access to hidden or internal runtime files is denied.", {"Cache-Control": "no-store"}
+        if clean_rel.lower().endswith((".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".sql", ".env", ".log", ".bak")):
+            return 403, "text/plain; charset=utf-8", "403 Forbidden: Direct download of database or environment files is denied.", {"Cache-Control": "no-store"}
+        if parts[-1].lower() in BLOCKED_SENSITIVE_FILENAMES:
+            return 403, "text/plain; charset=utf-8", "403 Forbidden: Direct download of manifest or server config files is denied.", {"Cache-Control": "no-store"}
 
     from ws_compat.public_html_runtime import dispatch_project_folder_runtime
 
@@ -1536,7 +1556,7 @@ def serve_public_html_request(
 
     if not target.exists():
         # Optional SPA fallback for React / Vue / Angular apps hosted inside public_html
-        if cfg.get("spa_fallback") and not Path(clean_rel).suffix:
+        if cfg.get("spa_fallback") and not Path(clean_rel).suffix and not is_protected_source_path(clean_rel):
             spa_index = (serve_root / "index.html").resolve()
             if spa_index.is_file():
                 target = spa_index
@@ -1559,7 +1579,7 @@ def serve_public_html_request(
 
         if found_index is not None:
             status, ctype, body, hdrs = _serve_file_object(
-                found_index, method, query, form, req_headers, cfg, proj_dir=target
+                found_index, method, query, form, req_headers, cfg, proj_dir=target, serve_root=serve_root
             )
             # Ensure relative CSS/JS/images resolve properly even if URL lacked trailing slash
             if "text/html" in ctype.lower() and raw_request_path != "/" and not raw_request_path.endswith("/"):
@@ -1579,13 +1599,13 @@ def serve_public_html_request(
                     body = txt
             return status, ctype, body, hdrs
 
-        allow_indexes = ht_cfg.get("indexes", bool(cfg.get("directory_listing", True)))
+        allow_indexes = is_admin and ht_cfg.get("indexes", bool(cfg.get("directory_listing", False)))
         if allow_indexes:
             html_dir = _render_directory_index(target, clean_rel or "/", raw_request_path)
             return 200, "text/html; charset=utf-8", html_dir, {"Cache-Control": "no-cache"}
-        return 403, "text/html; charset=utf-8", "<h1>403 Forbidden</h1><p>Directory listing is disabled for this folder.</p>", {}
+        return 403, "text/html; charset=utf-8", "<h1>403 Forbidden</h1><p>Directory listing is disabled for this folder.</p>", {"Cache-Control": "no-store"}
 
-    return _serve_file_object(target, method, query, form, req_headers, cfg, proj_dir=target.parent)
+    return _serve_file_object(target, method, query, form, req_headers, cfg, proj_dir=target.parent, serve_root=serve_root)
 
 
 def _serve_file_object(
@@ -1596,8 +1616,10 @@ def _serve_file_object(
     req_headers: dict[str, str],
     cfg: dict[str, Any],
     proj_dir: Path | None = None,
+    serve_root: Path | None = None,
 ) -> tuple[int, str, bytes | str, dict[str, str]]:
     from ws_compat.public_html_runtime import execute_polyglot_file, get_runtime_settings
+    from ws_includes.source_guard import is_protected_source_path
 
     ext = target.suffix.lower()
     rt_cfg = get_runtime_settings()
@@ -1615,6 +1637,15 @@ def _serve_file_object(
     )
     if poly_res is not None:
         return poly_res
+
+    rel_check = target.name
+    if serve_root is not None:
+        try:
+            rel_check = target.resolve().relative_to(serve_root.resolve()).as_posix()
+        except Exception:
+            rel_check = target.name
+    if is_protected_source_path(rel_check):
+        return 403, "text/plain; charset=utf-8", "403 Forbidden: Raw source code files cannot be downloaded.", {"Cache-Control": "no-store"}
 
     ctype = _guess_mime(target)
     cache_hdr = "no-cache" if ext in (".html", ".htm", ".php") else "public, max-age=86400, stale-while-revalidate=604800"

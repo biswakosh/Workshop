@@ -3,11 +3,12 @@
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
-  <title>Workshop CMS &rsaquo; ReadMe</title>
+  <title>Workshop : High-Speed Framework for Web Applications, SaaS &amp; Modern Software.</title>
+  <link rel="icon" type="image/png" href="/ws-admin/images/workshop-logo.png" />
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      max-width: 840px;
+      max-width: 920px;
       margin: 40px auto;
       padding: 0 24px 48px;
       color: #0f172a;
@@ -24,14 +25,61 @@
     .hero {
       display: flex;
       align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
       gap: 16px;
-      margin-bottom: 12px;
+      margin-bottom: 14px;
     }
-    .hero img { width: 52px; height: 52px; object-fit: contain; }
-    h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
+    .hero-brand {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .hero-brand img { width: 56px; height: 56px; object-fit: contain; }
+    .gh-actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      display: inline-block;
+      padding: 8px 14px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid #cbd5e1;
+      color: #0f172a;
+      background: #fff;
+    }
+    .btn-dark {
+      background: #0f172a;
+      border-color: #0f172a;
+      color: #ffffff;
+    }
+    .btn-pdf {
+      background: #0284c7;
+      border-color: #0284c7;
+      color: #ffffff;
+    }
+    h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
     h2 { margin-top: 28px; font-size: 18px; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; }
     code { background: #f1f5f9; padding: 2px 6px; border-radius: 4px; font-size: 0.9em; }
-    a { color: #b45309; font-weight: 500; }
+    a { color: #0284c7; font-weight: 500; }
+    .pdf-box {
+      margin-top: 20px;
+      padding: 16px 20px;
+      background: #f0f9ff;
+      border: 1px solid #bae6fd;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .showcase-full { margin-top: 14px; }
+    .showcase-full img { width: 100%; border-radius: 10px; border: 1px solid #e2e8f0; display: block; }
     .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 14px; }
     .shots img { width: 100%; border-radius: 8px; border: 1px solid #e2e8f0; display: block; }
   </style>
@@ -39,36 +87,64 @@
 <body>
   <div class="card">
     <div class="hero">
-      <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop CMS" />
-      <div>
-        <h1>Workshop CMS — Open-Source Publishing, App Studio &amp; Hosting</h1>
-        <div style="color:#64748b;font-size:14px;">Version 1.0.0 &middot; Python 3.11+ &middot; WordPress 6.x Compatible &middot; Multi-Engine SQL</div>
+      <div class="hero-brand">
+        <img src="/ws-admin/images/workshop-logo.png" alt="Workshop Logo" />
+        <div>
+          <h1>Workshop : High-Speed Framework for Web Applications, SaaS &amp; Modern Software.</h1>
+          <div style="color:#64748b;font-size:14px;margin-top:3px;">Version 1.0.0 &middot; Python 3.11+ &middot; Bundled 6-Engine SQL &middot; WordPress 6.x Parity &middot; Route Guard</div>
+        </div>
+      </div>
+      <div class="gh-actions">
+        <a href="/public/assets/aistudio/Workshop_888_a9d2adb7.pdf" target="_blank" rel="noopener noreferrer" class="btn btn-pdf">📄 Download PDF Guide</a>
+        <a href="https://github.com/biswakosh/Workshop#readme" target="_blank" rel="noopener noreferrer" class="btn btn-dark">GitHub README &#8599;</a>
+        <a href="https://github.com/biswakosh/Workshop/archive/refs/heads/main.zip" target="_blank" rel="noopener noreferrer" class="btn">Download ZIP</a>
       </div>
     </div>
 
+    <div class="pdf-box">
+      <div>
+        <strong style="color:#0369a1;font-size:14px;">Official Architectural Guide (Workshop 888.pdf)</strong>
+        <p style="margin:2px 0 0;font-size:13px;color:#334155;">Full platform facilities showcase, 8-card architecture matrix, and deployment blueprints.</p>
+      </div>
+      <a href="/public/assets/aistudio/Workshop_888_a9d2adb7.pdf" target="_blank" class="btn btn-dark">Download PDF (4.3 MB)</a>
+    </div>
+
     <h2>First Things First</h2>
-    <p>Welcome to <strong>Workshop CMS</strong>. Workshop unifies a free, open-source Python CMS (compatible with WordPress Block Themes, Classic PHP Themes, plugins, hooks, WXR exports, and REST APIs) with a built-in <strong>App Studio</strong> (Laravel, React, Node.js, Python, Android PWA), cPanel-grade <strong>Public html</strong> multi-folder hosting, custom domain DNS routing, and auto-provisioned <strong>Project SQL Databases</strong>.</p>
+    <p>Welcome to <strong>Workshop v1.0.0</strong> — a high-speed Python framework and CMS for building <strong>web applications, SaaS platforms, modern software, and multi-folder hosting</strong>. It ships with pre-bundled drivers in <code>ws_vendor/</code> so all 6 SQL engines (SQLite, MySQL, MariaDB, PostgreSQL, MSSQL, Oracle) are ready immediately without external <code>pip</code> commands, plus dual built-in themes (<code>workshop-studio</code> Showcase &amp; <code>workshop-classic</code> Docs Portal), hardened authentication, and Source Guard security.</p>
+
+    <h2>Recent Updates &amp; Security Hardening</h2>
+    <ul>
+      <li><strong>Source Guard Protection (<code>ws_includes/source_guard.py</code>):</strong> Unauthenticated direct browsing of <code>/public-html</code>, <code>/public_html</code>, and <code>/apps</code> is blocked with 403 Access Guard responses. Sensitive code files (<code>.py</code>, <code>.php</code>, <code>.kt</code>, <code>.env</code>, <code>.sql</code>) are protected against exposure.</li>
+      <li><strong>Custom Domain &amp; Subdomain Routing:</strong> Projects run cleanly on dedicated subdomains (e.g. <code>demo.workshop.local</code>) without exposing raw project files or system directories.</li>
+      <li><strong>Directory Listing Disabled:</strong> Default <code>directory_listing: false</code> across all hosted folders with 403 Forbidden protection.</li>
+      <li><strong>Hardened Password &amp; Session Policy:</strong> PBKDF2-SHA256 strong passwords enforced with 1-click generator; zero quick-bypass backdoors; flexible Save (14 days) vs Unsave strict session modes.</li>
+    </ul>
 
     <h2>Famous 5-Minute Installation</h2>
     <ol>
-      <li>Verify or copy <code>ws_config_sample.py</code> to <code>ws_config.py</code>.</li>
-      <li>Run <code>python3 manage.py migrate</code> to initialize the database and seed starter content.</li>
+      <li>Clone or download from <a href="https://github.com/biswakosh/Workshop" target="_blank" rel="noopener noreferrer">github.com/biswakosh/Workshop</a>.</li>
+      <li>Run <code>python3 manage.py migrate</code> to verify tables, or open <code>/ws-admin/install</code> in your browser to pick any of the 6 SQL databases and set a <strong>strong administrator password</strong> (10+ characters with uppercase, lowercase, digits &amp; symbols).</li>
       <li>Start the server with <code>python3 manage.py runserver 0.0.0.0:3000</code>.</li>
-      <li>Visit <a href="/ws-admin/">/ws-admin/</a> (or <code>/ws-login</code>) to sign in and launch websites or apps.</li>
+      <li>Sign in at <a href="/ws-login">/ws-login</a> — choose whether to keep your browser session saved or switch to <strong>Unsaved Mode</strong> anytime under <strong>Users &rarr; Profile</strong> or <strong>Settings &rarr; Security</strong>.</li>
     </ol>
 
-    <h2>Core Entry Points</h2>
+    <h2>Core Entry Points &amp; Documentation</h2>
     <ul>
-      <li><strong>Public Website:</strong> <a href="/">/</a> (<code>ws_index.py</code> &rarr; <code>ws_blog_header.py</code>)</li>
-      <li><strong>Admin Dashboard:</strong> <a href="/ws-admin/">/ws-admin/</a></li>
-      <li><strong>App Studio:</strong> <a href="/ws-admin/app-studio">/ws-admin/app-studio</a></li>
-      <li><strong>Public html Hosting:</strong> <a href="/ws-admin/public-html">/ws-admin/public-html</a></li>
-      <li><strong>Database &amp; Project SQL Studio:</strong> <a href="/ws-admin/database?tab=projects">/ws-admin/database?tab=projects</a></li>
-      <li><strong>REST &amp; BaaS API:</strong> <a href="/ws-json/ws/v2/">/ws-json/ws/v2/</a></li>
-      <li><strong>RSS Feed:</strong> <a href="/feed/">/feed/</a> &middot; <strong>Sitemap:</strong> <a href="/sitemap.xml">/sitemap.xml</a></li>
+      <li><strong>GitHub Source &amp; Full README:</strong> <a href="https://github.com/biswakosh/Workshop#readme" target="_blank" rel="noopener noreferrer">https://github.com/biswakosh/Workshop</a></li>
+      <li><strong>Homepage (<code>workshop-studio</code>):</strong> <a href="/">/</a> &middot; <strong>Classic Docs Portal:</strong> <a href="/?ws_theme_preview=workshop-classic">/?ws_theme_preview=workshop-classic</a></li>
+      <li><strong>Admin Control Panel:</strong> <a href="/ws-admin/">/ws-admin/</a> &middot; <strong>Interactive A–Z Manual:</strong> <a href="/ws-admin/docs">/ws-admin/docs</a></li>
+      <li><strong>App Studio:</strong> <a href="/ws-admin/app-studio">/ws-admin/app-studio</a> &middot; <strong>Public html Hosting:</strong> <a href="/ws-admin/public-html">/ws-admin/public-html</a></li>
+      <li><strong>Database &amp; SQL Studio:</strong> <a href="/ws-admin/database?tab=projects">/ws-admin/database?tab=projects</a></li>
+      <li><strong>Security &amp; Session Policy:</strong> <a href="/ws-admin/security">/ws-admin/security</a></li>
+      <li><strong>REST &amp; BaaS API:</strong> <a href="/ws-json/ws/v2/">/ws-json/ws/v2/</a> &middot; <strong>Feed:</strong> <a href="/feed/">/feed/</a> &middot; <strong>Sitemap:</strong> <a href="/sitemap.xml">/sitemap.xml</a></li>
     </ul>
 
-    <h2>Interface Preview</h2>
+    <h2>Homepage Theme &amp; Control Panel Preview</h2>
+    <div class="showcase-full">
+      <a href="/docs/screenshots/homepage-theme-showcase.jpg" target="_blank">
+        <img src="/docs/screenshots/homepage-theme-showcase.jpg" alt="Workshop Homepage Theme Design" />
+      </a>
+    </div>
     <div class="shots">
       <img src="/docs/screenshots/dashboard-overview.jpg" alt="Dashboard Overview" />
       <img src="/docs/screenshots/studio-runtime.jpg" alt="Studio Runtime" />
@@ -77,7 +153,7 @@
     </div>
 
     <h2>License</h2>
-    <p>Workshop is free open-source software released under the terms of the <strong>GNU General Public License v2 or later</strong>. See <a href="license.txt">license.txt</a> for complete details.</p>
+    <p>Workshop is free open-source software released under the terms of the <strong>GNU General Public License v2.0 or later</strong>. See <a href="license.txt">license.txt</a> or the <a href="https://github.com/biswakosh/Workshop" target="_blank" rel="noopener noreferrer">GitHub repository</a> for complete details.</p>
   </div>
 </body>
 </html>

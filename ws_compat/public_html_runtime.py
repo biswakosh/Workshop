@@ -1121,6 +1121,12 @@ def dispatch_project_folder_runtime(
 
     # 4. Node/Vite/React compiled SPA (`doc_root`, `dist/`, `build/`, `out/`, `public/`)
     if stack in ("nodejs-spa", "nodejs") and (clean_dr or not (proj_dir / "index.html").is_file()):
+        from ws_includes.source_guard import is_protected_source_path
+
+        rel = subpath.lstrip("/") or "index.html"
+        if subpath.lstrip("/") and is_protected_source_path(rel):
+            return 403, "text/plain; charset=utf-8", "403 Forbidden: Raw source or configuration files cannot be downloaded.", {"Cache-Control": "no-store"}
+
         candidate_dirs = [clean_dr] if clean_dr else []
         for d in ("dist", "build", "out", "public"):
             if d not in candidate_dirs:
@@ -1128,11 +1134,16 @@ def dispatch_project_folder_runtime(
         for build_dir_name in candidate_dirs:
             bdir = (proj_dir / build_dir_name).resolve()
             if _is_within(bdir, proj_dir) and (bdir / "index.html").is_file():
-                rel = subpath.lstrip("/") or "index.html"
                 cand = (bdir / rel).resolve()
                 if not _is_within(cand, bdir) or not cand.is_file():
                     cand = (bdir / "index.html").resolve()
                 if cand.is_file():
+                    try:
+                        cand_rel = cand.relative_to(bdir).as_posix()
+                    except Exception:
+                        cand_rel = cand.name
+                    if is_protected_source_path(cand_rel):
+                        return 403, "text/plain; charset=utf-8", "403 Forbidden: Raw source or configuration files cannot be downloaded.", {"Cache-Control": "no-store"}
                     ext = cand.suffix.lower()
                     ctype, _ = mimetypes.guess_type(str(cand))
                     if ext == ".css":
