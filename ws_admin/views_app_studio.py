@@ -42,9 +42,8 @@ def _detect_node_version() -> str:
 
 
 def studio_subnav_tabs(active_key: str) -> str:
-    """Shared navigation tabs across all Studio sub-category pages."""
+    """Shared navigation tabs across all 5 Studio sub-category pages."""
     items = [
-        ("ai-studio", "AI Studio (Offline)", "/ws-admin/ai-studio", "studio"),
         ("app-studio", "Apps & Runtime", "/ws-admin/app-studio", "play"),
         ("baas-models", "Backend Data Models", "/ws-admin/baas-models", "layers"),
         ("project-dbs", "Project Databases", "/ws-admin/database?tab=projects&ctx=studio", "database"),

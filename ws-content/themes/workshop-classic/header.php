@@ -10,17 +10,43 @@
 <header class="wc-header">
   <div class="wc-header-inner">
     <div class="wc-brand-wrap">
-      <a href="<?php echo esc_url( home_url( '/' ) ); ?>" class="wc-brand-mark" aria-hidden="true">W</a>
-      <div>
-        <p class="wc-site-title"><a href="<?php echo esc_url( home_url( '/' ) ); ?>"><?php bloginfo( 'name' ); ?></a></p>
-        <p class="wc-tagline"><?php bloginfo( 'description' ); ?></p>
-      </div>
+      <a href="<?php echo esc_url( home_url( '/' ) ); ?>" class="wc-logo-link" aria-label="<?php bloginfo( 'name' ); ?>">
+        <img src="/ws-admin/images/workshop-logo.png" alt="<?php bloginfo( 'name' ); ?>" />
+      </a>
+      <p class="wc-site-title"><a href="<?php echo esc_url( home_url( '/' ) ); ?>"><?php bloginfo( 'name' ); ?></a></p>
     </div>
+
+    <nav class="wc-nav" id="wcPrimaryNav" aria-label="Primary Documentation Menu">
+      <ul class="menu">
+        <li><a href="/#wc-overview">Overview</a></li>
+        <li><a href="/#docs-workflow">How It Works</a></li>
+        <li><a href="/#docs-options">Options Guide</a></li>
+        <li><a href="/#docs-files">Docs &amp; API</a></li>
+      </ul>
+    </nav>
+
     <div class="wc-header-right">
-      <nav class="wc-nav" aria-label="Primary Menu">
-        <?php wp_nav_menu( array( 'theme_location' => 'primary' ) ); ?>
-      </nav>
-      <a href="/ws-admin/" class="wc-nav-cta">Admin Panel →</a>
+      <a href="/ws-admin/" class="wc-nav-cta">Admin Console →</a>
+      <button type="button" class="wc-mobile-toggle" id="wcMobileToggle" aria-expanded="false" aria-controls="wcPrimaryNav">Menu</button>
     </div>
   </div>
 </header>
+<script>
+  (function() {
+    var toggle = document.getElementById('wcMobileToggle');
+    var nav = document.getElementById('wcPrimaryNav');
+    if (!toggle || !nav) return;
+    toggle.addEventListener('click', function() {
+      var opened = nav.classList.toggle('is-open');
+      toggle.setAttribute('aria-expanded', opened ? 'true' : 'false');
+    });
+    nav.querySelectorAll('a').forEach(function(link) {
+      link.addEventListener('click', function() {
+        if (nav.classList.contains('is-open')) {
+          nav.classList.remove('is-open');
+          toggle.setAttribute('aria-expanded', 'false');
+        }
+      });
+    });
+  })();
+</script>

@@ -23,6 +23,11 @@ from ws_includes.fast_cache import get_public_page_cache, set_public_page_cache
 from ws_includes.formatting import esc_html
 from ws_includes.query import WS_Query
 from ws_includes.rest_api import handle_rest_request
+from ws_includes.source_guard import (
+    is_admin_console_user,
+    is_protected_source_path,
+    render_locked_project_response,
+)
 from ws_index import render_index
 from ws_links_opml import handle_links_opml
 from ws_login import handle_login
@@ -31,7 +36,7 @@ from ws_signup import handle_signup
 from ws_trackback import handle_trackback
 from ws_xmlrpc import handle_xmlrpc
 
-STATIC_ASSET_CACHE_HEADERS = {"Cache-Control": "public, max-age=86400, stale-while-revalidate=604800"}
+STATIC_ASSET_CACHE_HEADERS = {"Cache-Control": "public, max-age=60, must-revalidate"}
 
 
 def _is_https_request(req_headers: dict[str, str] | None) -> bool:
@@ -45,20 +50,37 @@ def _is_https_request(req_headers: dict[str, str] | None) -> bool:
     return False
 
 
-def _cookie_flags(is_https: bool) -> str:
+def _cookie_flags(is_https: bool, remember: bool = True) -> str:
+    max_age = "Max-Age=1209600; " if remember else ""
     return (
-        "Path=/; HttpOnly; Max-Age=1209600; SameSite=None; Secure"
+        f"Path=/; HttpOnly; {max_age}SameSite=None; Secure; Partitioned"
         if is_https
-        else "Path=/; HttpOnly; Max-Age=1209600; SameSite=Lax"
+        else f"Path=/; HttpOnly; {max_age}SameSite=Lax"
     )
 
 
 def _clear_cookie_flags(is_https: bool) -> str:
     return (
-        "Path=/; HttpOnly; Max-Age=0; SameSite=None; Secure"
+        "Path=/; HttpOnly; Max-Age=0; SameSite=None; Secure; Partitioned"
         if is_https
         else "Path=/; HttpOnly; Max-Age=0; SameSite=Lax"
     )
+
+
+def _is_same_origin_post(method: str, req_headers: dict[str, str], path: str) -> bool:
+    """Reject cross-origin cookie-authenticated POST mutations against admin/login endpoints."""
+    if method != "POST":
+        return True
+    if not path.startswith(("/ws-admin", "/wp-admin", "/ws-login", "/ws-signup")):
+        return True
+    host = (req_headers.get("host") or "").split(":")[0].lower()
+    origin = (req_headers.get("origin") or "").strip()
+    if origin and origin != "null" and host:
+        from urllib.parse import urlparse as _urlp
+        o_host = (_urlp(origin).hostname or "").lower()
+        if o_host and o_host != host:
+            return False
+    return True
 
 
 def dispatch_request(
@@ -70,7 +92,6 @@ def dispatch_request(
     json_body: dict[str, Any] | None,
     cookies: dict[str, str] | None = None,
     req_headers: dict[str, str] | None = None,
-    raw_body: bytes | None = None,
 ) -> tuple[int, str, bytes | str, dict[str, str]]:
     if cookies is None:
         cookies = {}
@@ -98,6 +119,9 @@ def dispatch_request(
         current_user = None
     if current_user and session_id:
         current_user["_session_id"] = session_id
+
+    if not _is_same_origin_post(method, req_headers, path):
+        return 403, "text/plain; charset=utf-8", "Forbidden: Cross-origin POST blocked.", {}
 
     # 0. Enterprise Cybersecurity & WAF Inspection
     from ws_admin.includes.class_ws_security import WorkshopSecurityEngine
@@ -128,11 +152,23 @@ def dispatch_request(
     if path.startswith("/ws-content/") or path.startswith("/wp-content/"):
         rel = path[len("/ws-content/"):] if path.startswith("/ws-content/") else path[len("/wp-content/"):]
         if rel.endswith(".db") or rel.endswith(".db-wal") or rel.endswith(".db-shm"):
-            return 403, "text/plain", b"Forbidden", {}
+            return 403, "text/plain", b"Forbidden", {"Cache-Control": "no-store"}
+        rel_low = rel.lstrip("/").lower()
+        if (
+            rel_low == "apps"
+            or rel_low.startswith(("apps/", "cache/", "backups/"))
+            or is_protected_source_path(rel)
+        ):
+            if not is_admin_console_user(current_user):
+                return 403, "text/plain; charset=utf-8", b"Forbidden", {"Cache-Control": "no-store"}
         target = (ws_config.WS_CONTENT_DIR / rel).resolve()
         if str(target).startswith(str(ws_config.WS_CONTENT_DIR.resolve())) and target.is_file():
             ctype, _ = mimetypes.guess_type(str(target))
             return 200, ctype or "application/octet-stream", target.read_bytes(), STATIC_ASSET_CACHE_HEADERS
+        if rel in ("uploads/workshop-logo.jpg", "uploads/workshop-logo.png", "uploads/workshop-logo.svg"):
+            logo_file = (ws_config.BASE_DIR / "ws_admin" / "images" / "workshop-logo.png").resolve()
+            if logo_file.is_file():
+                return 200, "image/png", logo_file.read_bytes(), STATIC_ASSET_CACHE_HEADERS
         return 404, "text/plain", b"Asset not found", {}
 
     # 1b. Admin static assets (/ws-admin/css/*, /ws-admin/js/*, /ws-admin/images/* + /wp-admin/* aliases)
@@ -173,7 +209,7 @@ def dispatch_request(
                     return 200, ctype or "application/octet-stream", target.read_bytes(), STATIC_ASSET_CACHE_HEADERS
                 return 404, "text/plain", b"Includes asset not found", {}
 
-    # 1d. Workspace public/assets (/assets/* and /public/*) — fall through to public_html if not in CMS root public/
+    # 1d. Workspace public/assets (/assets/* and /public/*)
     if path.startswith("/assets/") or path.startswith("/public/"):
         pub_root = (ws_config.BASE_DIR / "public").resolve()
         if path.startswith("/public/"):
@@ -187,6 +223,7 @@ def dispatch_request(
         if target.is_file() and (str(target).startswith(str(pub_root)) or str(target).startswith(str(ws_config.BASE_DIR.resolve()))):
             ctype, _ = mimetypes.guess_type(str(target))
             return 200, ctype or "application/octet-stream", target.read_bytes(), STATIC_ASSET_CACHE_HEADERS
+        return 404, "text/plain", b"Asset not found", {}
 
     # 2. Root documentation & license static files & favicons
     if path in ("/favicon.ico", "/favicon.png"):
@@ -242,11 +279,6 @@ def dispatch_request(
             return handle_load_scripts(query)
 
     # 3. REST API (/ws-json/* and /wp-json/*)
-    if path.startswith("/ws-json/ai/v1") or path.startswith("/wp-json/ai/v1"):
-        from ws_includes.ai_studio import handle_ai_rest_api
-        status, payload = handle_ai_rest_api(method, path, query, json_body or form, current_user, req_headers)
-        return status, "application/json; charset=utf-8", json.dumps(payload), {}
-
     if path.startswith("/ws-json/app/v1") or path.startswith("/wp-json/app/v1"):
         from ws_compat.framework_bridge import handle_baas_api
         status, payload = handle_baas_api(method, path, query, json_body or form, current_user, req_headers)
@@ -262,7 +294,32 @@ def dispatch_request(
         return status, "application/json; charset=utf-8", json.dumps(payload), {}
 
     # 3b. Mounted Multi-Framework Applications (/apps/<slug>/*)
+    is_admin_console = is_admin_console_user(current_user)
     if path == "/apps" or path.startswith("/apps/"):
+        if not is_admin_console:
+            from ws_compat.framework_bridge import dispatch_studio_request, match_studio_domain
+
+            matched_host_app = match_studio_domain(req_headers, query, allow_query_override=False)
+            if matched_host_app is not None:
+                slug = matched_host_app["slug"]
+                prefix = f"/apps/{slug}/"
+                if path == f"/apps/{slug}" or path.startswith(prefix):
+                    subp = "/" + path[len(prefix):] if path.startswith(prefix) else "/"
+                    if subp == "/" or not is_protected_source_path(subp.lstrip("/")):
+                        return dispatch_studio_request(
+                            slug,
+                            subp,
+                            method,
+                            query,
+                            form,
+                            json_body,
+                            current_user,
+                            req_headers=req_headers,
+                            mount_base="",
+                            doc_root=str(matched_host_app.get("doc_root", "")),
+                        )
+            return render_locked_project_response(path, req_headers)
+
         if path == "/apps" or path == "/apps/":
             return 302, "text/html", "", {"Location": "/ws-admin/app-studio"}
         from ws_compat.framework_bridge import dispatch_mounted_app
@@ -311,7 +368,16 @@ def dispatch_request(
         return handle_signup(method, query, form)
 
     if path in ("/ws-login", "/ws-login.php", "/wp-login.php"):
-        return handle_login(method, query, form, session_id, _cookie_flags(is_https), _clear_cookie_flags(is_https))
+        return handle_login(
+            method,
+            query,
+            form,
+            session_id,
+            _cookie_flags(is_https, remember=True),
+            _clear_cookie_flags(is_https),
+            current_user=current_user,
+            session_cookie_flags=_cookie_flags(is_https, remember=False),
+        )
 
     # 6. Admin Routes (/ws-admin* and /wp-admin*)
     if path.startswith("/ws-admin") or path.startswith("/wp-admin"):
@@ -368,11 +434,11 @@ def dispatch_request(
         serve_public_html_request,
     )
 
-    matched_studio = match_studio_domain(req_headers, query)
-    matched_vhost = match_domain_binding(req_headers, query)
+    matched_studio = match_studio_domain(req_headers, query, allow_query_override=is_admin_console)
+    matched_vhost = match_domain_binding(req_headers, query, allow_query_override=is_admin_console)
 
-    # Explicit preview query overrides take top priority
-    if query.get("ws_pub_host") or query.get("ws_domain"):
+    # Explicit preview query overrides take top priority (Admin Console sessions only)
+    if is_admin_console and (query.get("ws_pub_host") or query.get("ws_domain")):
         if matched_vhost is not None:
             return serve_public_html_request(
                 path,
@@ -384,9 +450,8 @@ def dispatch_request(
                 base_subdir=str(matched_vhost.get("project", "")),
                 current_user=current_user,
                 doc_root=str(matched_vhost.get("doc_root", "")),
-                raw_body=raw_body,
             )
-    if query.get("ws_app_host") or query.get("ws_sub"):
+    if is_admin_console and (query.get("ws_app_host") or query.get("ws_sub")):
         if matched_studio is not None:
             return dispatch_studio_request(
                 matched_studio["slug"],
@@ -413,7 +478,6 @@ def dispatch_request(
             base_subdir=str(matched_vhost.get("project", "")),
             current_user=current_user,
             doc_root=str(matched_vhost.get("doc_root", "")),
-            raw_body=raw_body,
         )
     if matched_studio is not None and matched_studio.get("exact"):
         return dispatch_studio_request(
@@ -454,10 +518,18 @@ def dispatch_request(
             base_subdir=str(matched_vhost.get("project", "")),
             current_user=current_user,
             doc_root=str(matched_vhost.get("doc_root", "")),
-            raw_body=raw_body,
         )
 
-    # 8b. Global `/` Homepage Routing & Prefix Mounts
+    # 8b. Global `/` Homepage Routing & Protected Prefix Mounts
+    if (
+        path == "/public_html"
+        or path.startswith("/public_html/")
+        or path == "/public-html"
+        or path.startswith("/public-html/")
+    ):
+        if not is_admin_console:
+            return render_locked_project_response(path, req_headers)
+
     homepage_studio = studio_homepage_redirect_or_serve(
         path,
         method,
@@ -475,45 +547,38 @@ def dispatch_request(
     pub_mount = pub_cfg.get("mount_prefix", "/public_html")
     pub_project = pub_cfg.get("default_project", "")
 
-    # Restrict direct /public_html browsing unless accessed via a bound domain
-    if path == "/public_html" or path.startswith("/public_html/"):
-        if not matched_vhost:
-            return (
-                403,
-                "text/html; charset=utf-8",
-                """<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>403 Forbidden</title></head>
-<body style="font-family:system-ui,sans-serif;background:#f8fafc;color:#0f172a;text-align:center;padding:60px 20px;">
-  <div style="max-width:520px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:32px;">
-    <h1 style="margin:0 0 10px;font-size:20px;color:#dc2626;">403 Forbidden — Direct public_html Access Disabled</h1>
-    <p style="color:#475569;line-height:1.6;">Browsing <code>/public_html/</code> directly without a bound domain is disabled. Please access each project through its assigned domain.</p>
-  </div>
-</body></html>""",
-                {},
-            )
-        sub_p = path[len("/public_html"):] or "/"
-        base_sub = pub_project if (pub_mode == "project_root" and pub_project) else ""
-        return serve_public_html_request(sub_p, method, query, form, req_headers, raw_request_path=path, base_subdir=base_sub, current_user=current_user, raw_body=raw_body)
+    # Authenticated Admin direct access to /public_html/* or /public-html/*
+    if is_admin_console and (
+        path == "/public_html"
+        or path.startswith("/public_html/")
+        or path == "/public-html"
+        or path.startswith("/public-html/")
+    ):
+        prefix_used = "/public-html" if (path == "/public-html" or path.startswith("/public-html/")) else "/public_html"
+        sub_p = path[len(prefix_used):] or "/"
+        base_sub = pub_project if (pub_mode == "project_root" and pub_mount in ("/public_html", "/public-html") and pub_project) else ""
+        return serve_public_html_request(sub_p, method, query, form, req_headers, raw_request_path=path, base_subdir=base_sub, current_user=current_user)
 
     # Custom Mount Prefix (e.g. /site, /web)
-    if pub_mount not in ("/", "/public_html") and (path == pub_mount or path.startswith(pub_mount + "/")):
+    if pub_mount not in ("/", "/public_html", "/public-html") and (path == pub_mount or path.startswith(pub_mount + "/")):
         sub_p = path[len(pub_mount):] or "/"
         base_sub = pub_project if (pub_mode == "project_root" and pub_project) else ""
-        return serve_public_html_request(sub_p, method, query, form, req_headers, raw_request_path=path, base_subdir=base_sub, current_user=current_user, raw_body=raw_body)
+        return serve_public_html_request(sub_p, method, query, form, req_headers, raw_request_path=path, base_subdir=base_sub, current_user=current_user)
 
     # Primary Domain Root or Project Bound to Root (/)
     if pub_mode == "primary_root":
-        return serve_public_html_request(path, method, query, form, req_headers, raw_request_path=path, current_user=current_user, raw_body=raw_body)
+        return serve_public_html_request(path, method, query, form, req_headers, raw_request_path=path, current_user=current_user)
 
     if pub_mode == "project_root" and pub_mount == "/" and pub_project:
-        return serve_public_html_request(path, method, query, form, req_headers, raw_request_path=path, base_subdir=pub_project, current_user=current_user, raw_body=raw_body)
+        return serve_public_html_request(path, method, query, form, req_headers, raw_request_path=path, base_subdir=pub_project, current_user=current_user)
 
-    # Direct Clean Root Fallback in Hybrid mode (e.g. /sample-calculator-app/ -> public_html/sample-calculator-app/)
-    if pub_mode == "hybrid" and pub_cfg.get("direct_root_access", True) and path != "/":
+    # Direct Clean Root Fallback in Hybrid mode (Admin Console preview only; public uses bound domain/subdomain)
+    if is_admin_console and pub_mode == "hybrid" and pub_cfg.get("direct_root_access", True) and path != "/":
         if public_html_path_exists(path):
-            return serve_public_html_request(path, method, query, form, req_headers, raw_request_path=path, current_user=current_user, raw_body=raw_body)
+            return serve_public_html_request(path, method, query, form, req_headers, raw_request_path=path, current_user=current_user)
 
     # 9. Frontend Content Routing (ws_index -> ws_blog_header)
-    if method == "GET" and current_user is None and not query.get("preview"):
+    if method == "GET" and current_user is None and not query.get("preview") and not query.get("ws_theme_preview"):
         page_cache_key = f"page:{(req_headers.get('host') or '').lower()}:{path}:{sorted(query.items())}"
         cached_page = get_public_page_cache(page_cache_key)
         if cached_page is not None:

@@ -970,17 +970,18 @@ def _build_chapters(snap: dict[str, Any]) -> list[dict[str, Any]]:
                 f"Registered users: <strong>{snap['users_cnt']}</strong>."
             ),
             "steps": [
-                "Configure real-time Web Application Firewall (WAF) rules for SQL Injection, XSS, and Directory Traversal under <strong>Settings → Security</strong> and review blocked requests in the threat log.",
-                "Add team members in <strong>Users → Add New User</strong> with granular roles: Administrator, Editor, Author, Contributor, or Subscriber.",
+                "Configure real-time Web Application Firewall (WAF) rules for SQL Injection, XSS, Traversal, and toggle global <strong>Save Login vs. Unsaved Mode</strong> under <strong>Settings → Security</strong>.",
+                "Enforce cryptographically hashed strong passwords (10+ characters with uppercase, lowercase, numbers &amp; symbols) on login, installer setup, resets, and <strong>Users → Add New User</strong> — or click <strong>Generate</strong> to create one instantly.",
+                "Manage personal session persistence anytime inside <strong>Users → Profile</strong> using the <strong>Login Save &amp; Unsave Session Policy</strong> card to stay signed in or unsave &amp; revoke active sessions.",
                 "Generate dedicated <strong>Application Passwords</strong> inside <strong>Users → Profile</strong> to authenticate headless scripts or REST API clients without exposing your primary login password.",
                 "Handle GDPR/privacy compliance using <strong>Tools → Export Personal Data</strong>, <strong>Erase Personal Data</strong>, and <strong>Settings → Privacy</strong>.",
             ],
             "locations": [
-                "<strong>Security Shield WAF:</strong> <a href='/ws-admin/security'>Settings → Security</a>",
-                "<strong>Users &amp; Profile:</strong> <a href='/ws-admin/users'>Users → All Users</a> · <a href='/ws-admin/profile'>Profile</a>",
+                "<strong>Security &amp; Session Policy:</strong> <a href='/ws-admin/security'>Settings → Security</a>",
+                "<strong>Users, Profile &amp; Save/Unsave Controls:</strong> <a href='/ws-admin/users'>Users → All Users</a> · <a href='/ws-admin/profile'>Profile</a>",
                 "<strong>Privacy Tools:</strong> <a href='/ws-admin/export-personal-data'>Export Data</a> · <a href='/ws-admin/erase-personal-data'>Erase Data</a>",
             ],
-            "tip": "Always prefer Application Passwords over your main password when connecting external mobile/CLI scripts to /ws-json/ws/v2/.",
+            "tip": "Always prefer Application Passwords for CLI/API automation and switch to Unsaved Strict Mode whenever managing your site from shared computers.",
         },
         {
             "id": "ch-12",
@@ -1134,18 +1135,19 @@ def view_docs(user: dict[str, Any], notice: str = "", error: str = "") -> str:
     <section class="ws-docs-hero">
       <div class="ws-docs-hero-top">
         <div class="ws-docs-hero-brand">
-          <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop CMS" />
+          <img src="/ws-admin/images/workshop-logo.png" alt="Workshop CMS" />
           <div>
             <h2>Workshop {esc_html(snap['version'])} — Complete Platform Guide &amp; User Manual</h2>
             <p>
               Everything in <strong>{esc_html(snap['site_title'])}</strong> documented dynamically from A to Z: editorial publishing,
               Full Site Editing, Studio app runtime &amp; BaaS models, cPanel <code class="mono" style="color:#7dd3fc;">public_html</code> polyglot hosting,
-              multi-engine database tools, WAF security, desktop packages, and worldwide Wi-Fi tunneling.
+              multi-engine database tools, hardened auth &amp; session policy, desktop packages, and worldwide Wi-Fi tunneling.
             </p>
           </div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <a href="/ws-admin/post-new" class="ws-btn ws-btn-primary">+ New Post</a>
+          <a href="https://github.com/biswakosh/Workshop#readme" target="_blank" rel="noopener noreferrer" class="ws-btn ws-btn-primary">GitHub README Docs ↗</a>
+          <a href="/readme.html" target="_blank" class="ws-btn">Local ReadMe</a>
           <a href="/ws-admin/app-studio" class="ws-btn">Open Studio</a>
           <a href="/ws-admin/public-html" class="ws-btn">Public html</a>
         </div>
@@ -1257,8 +1259,10 @@ def view_docs(user: dict[str, Any], notice: str = "", error: str = "") -> str:
             <div class="ws-docs-box">
               <h4>Web, CMS &amp; Headless API URLs</h4>
               <ul>
-                <li><a href="/" target="_blank" class="mono">/</a> — Live Website / Primary Root</li>
+                <li><a href="/" target="_blank" class="mono">/</a> — Live Website / Primary Root (<a href="/?ws_theme_preview=workshop-classic" target="_blank">Docs Theme Preview</a>)</li>
                 <li><a href="/ws-admin/" class="mono">/ws-admin/</a> — Admin Dashboard (<code class="mono">/wp-admin/</code> compatible)</li>
+                <li><a href="https://github.com/biswakosh/Workshop#readme" target="_blank" rel="noopener noreferrer" class="mono">github.com/biswakosh/Workshop</a> — Official GitHub README &amp; Releases</li>
+                <li><a href="/readme.html" target="_blank" class="mono">/readme.html</a> — Offline Setup &amp; Quick Start Guide</li>
                 <li><a href="/ws-json/ws/v2/" target="_blank" class="mono">/ws-json/ws/v2/</a> — WordPress-compatible REST API v2</li>
                 <li><span class="mono">/ws-json/app/v1/&lt;collection&gt;</span> — Dynamic Studio BaaS REST CRUD</li>
                 <li><span class="mono">/apps/&lt;slug&gt;/</span> — Mounted Studio Laravel / Python / SPA Portals</li>
@@ -1272,7 +1276,7 @@ def view_docs(user: dict[str, Any], notice: str = "", error: str = "") -> str:
                 <li><code class="mono">python3 manage.py runserver 0.0.0.0:3000</code> — Start web server</li>
                 <li><code class="mono">python3 manage.py initdb</code> — Verify &amp; sync 12 WP + Enterprise tables</li>
                 <li><code class="mono">python3 manage.py testdb</code> — Test active database connectivity</li>
-                <li><code class="mono">python3 manage.py createsuperuser</code> — Create admin account via CLI</li>
+                <li><code class="mono">python3 manage.py createsuperuser</code> — Create/update admin with strong password</li>
                 <li><code class="mono">python3 Tunnel/tunnel_manager.py --provider cloudflare --port 3000</code> — Instant HTTPS Worldwide Tunnel</li>
                 <li><code class="mono">python3 Desktop/build_all.py</code> — Package Windows, macOS &amp; Linux installers</li>
               </ul>

@@ -1995,6 +1995,7 @@ def scaffold_enterprise_blueprint(blueprint_key: str, custom_name: str = "", cus
 def match_studio_domain(
     req_headers: dict[str, str] | None = None,
     query: dict[str, str] | None = None,
+    allow_query_override: bool = False,
 ) -> Optional[dict[str, Any]]:
     """
     Match a Studio app by custom domain / subdomain Host header OR `?ws_app_host=<host>` preview override.
@@ -2002,7 +2003,11 @@ def match_studio_domain(
     """
     ensure_demo_android_app()
     q = query or {}
-    override_host = _normalize_domain(q.get("ws_app_host") or q.get("ws_sub") or "")
+    override_host = (
+        _normalize_domain(q.get("ws_app_host") or q.get("ws_sub") or "")
+        if allow_query_override
+        else ""
+    )
     header_host = ""
     if req_headers:
         raw_h = req_headers.get("x-forwarded-host") or req_headers.get("host") or ""
@@ -2203,7 +2208,11 @@ def _dispatch_laravel_app(
     pub_dir = (app_dir / clean_doc).resolve()
     if not _is_within_dir(pub_dir, app_dir):
         pub_dir = (app_dir / "public").resolve()
+    from ws_includes.source_guard import is_protected_source_path
+
     clean_sub = subpath.lstrip("/")
+    if clean_sub and is_protected_source_path(clean_sub):
+        return 403, "text/plain; charset=utf-8", "403 Forbidden: Raw source or configuration files cannot be downloaded.", {"Cache-Control": "no-store"}
     if clean_sub and pub_dir.is_dir():
         static_file = (pub_dir / clean_sub).resolve()
         if _is_within_dir(static_file, pub_dir) and static_file.is_file() and static_file.suffix != ".php":
@@ -2317,6 +2326,12 @@ def _dispatch_python_app(
 
 
 def _dispatch_spa_app(app_dir: Path, subpath: str, doc_root: str = "") -> tuple[int, str, bytes | str, dict[str, str]]:
+    from ws_includes.source_guard import is_protected_source_path
+
+    req_rel = subpath.lstrip("/")
+    if req_rel and is_protected_source_path(req_rel):
+        return 403, "text/plain; charset=utf-8", "403 Forbidden: Raw source or configuration files cannot be downloaded.", {"Cache-Control": "no-store"}
+
     clean_doc = _safe_doc_root_rel(doc_root)
     web_root: Path | None = None
     if clean_doc:
@@ -2325,11 +2340,17 @@ def _dispatch_spa_app(app_dir: Path, subpath: str, doc_root: str = "") -> tuple[
             web_root = cand_root
     if web_root is None:
         web_root = next((app_dir / d for d in ("dist", "build", "public") if (app_dir / d / "index.html").is_file()), app_dir).resolve()
-    rel = subpath.lstrip("/") or "index.html"
+    rel = req_rel or "index.html"
     target = (web_root / rel).resolve()
     if not _is_within_dir(target, web_root) or not target.is_file():
         target = (web_root / "index.html").resolve()
     if _is_within_dir(target, web_root) and target.is_file():
+        try:
+            target_rel = target.relative_to(web_root).as_posix()
+        except Exception:
+            target_rel = target.name
+        if is_protected_source_path(target_rel):
+            return 403, "text/plain; charset=utf-8", "403 Forbidden: Raw source or configuration files cannot be downloaded.", {"Cache-Control": "no-store"}
         ext = target.suffix.lower()
         ctype, _ = mimetypes.guess_type(str(target))
         if ext == ".webmanifest":

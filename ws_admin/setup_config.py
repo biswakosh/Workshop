@@ -63,38 +63,58 @@ def parse_cfg_from_form(form: dict[str, Any], base_cfg: dict[str, Any]) -> dict[
 
 def install_all_database_drivers() -> tuple[bool, str]:
     """
-    Ensure all external database drivers (PyMySQL, psycopg2-binary, pg8000, pymssql, oracledb, cryptography)
-    are installed in Python so no engine shows 'Missing' during database selection.
+    Ensure all external database drivers (PyMySQL, pg8000, python-tds, oracledb, cryptography)
+    are installed into `ws_vendor` so all 6 SQL engines show Driver Ready even without system pip.
     """
     import importlib
     import subprocess
     import sys
+    import tempfile
+    import urllib.request
 
-    pkgs_to_install = []
+    pkgs_to_install: list[str] = []
     if not is_driver_available("mysql"):
         pkgs_to_install.append("pymysql")
     if not is_driver_available("postgresql"):
-        pkgs_to_install.extend(["psycopg2-binary", "pg8000"])
+        pkgs_to_install.append("pg8000")
     if not is_driver_available("mssql"):
-        pkgs_to_install.append("pymssql")
+        pkgs_to_install.append("python-tds")
     if not is_driver_available("oracle"):
-        pkgs_to_install.append("oracledb")
+        pkgs_to_install.extend(["oracledb", "cryptography"])
 
     if not pkgs_to_install:
         return True, "All 6 database drivers are already installed and ready."
 
-    cmd = [sys.executable, "-m", "pip", "install", "--break-system-packages", "cryptography"] + pkgs_to_install
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        if proc.returncode != 0:
-            subprocess.run([sys.executable, "/tmp/get-pip.py", "--break-system-packages"], capture_output=True, text=True)
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    vendor_dir = ws_config.BASE_DIR / "ws_vendor"
+    vendor_dir.mkdir(parents=True, exist_ok=True)
+    if str(vendor_dir) not in sys.path:
+        sys.path.insert(0, str(vendor_dir))
 
+    pip_runner: list[str] = [sys.executable, "-m", "pip"]
+    try:
+        chk = subprocess.run(pip_runner + ["--version"], capture_output=True, text=True, timeout=10)
+        has_pip = chk.returncode == 0
+    except Exception:
+        has_pip = False
+
+    if not has_pip:
+        from pathlib import Path as _Path
+        pip_pyz = _Path(tempfile.gettempdir()) / "pip.pyz"
+        if not pip_pyz.is_file():
+            urllib.request.urlretrieve("https://bootstrap.pypa.io/pip/pip.pyz", str(pip_pyz))
+        pip_runner = [sys.executable, str(pip_pyz)]
+
+    cmd = pip_runner + ["install", "--no-cache-dir", "--target", str(vendor_dir)] + pkgs_to_install
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
         importlib.invalidate_caches()
         ready = [k for k in SUPPORTED_DATABASES if is_driver_available(k)]
-        return True, f"Successfully resolved database drivers. Ready: {', '.join(ready)}"
-    except Exception as e:
-        return False, f"Failed to install drivers: {e}"
+        if proc.returncode != 0 and len(ready) < len(SUPPORTED_DATABASES):
+            err_tail = (proc.stderr or proc.stdout or "pip exited non-zero").strip()[-300:]
+            return False, f"Partial install ({len(ready)}/6 ready): {err_tail}"
+        return True, f"All {len(ready)}/{len(SUPPORTED_DATABASES)} database engines ready: {', '.join(ready)}"
+    except Exception as exc:
+        return False, f"Failed to install drivers: {exc}"
 
 
 def render_engine_selector_fields(form_cfg: dict[str, Any], show_test_btn: bool = True) -> str:
@@ -108,10 +128,18 @@ def render_engine_selector_fields(form_cfg: dict[str, Any], show_test_btn: bool 
         driver_label = meta["driver"]
         if ek == "postgresql" and drv_ok:
             try:
-                import psycopg2
+                import psycopg2  # type: ignore
+                _ = psycopg2
                 driver_label = "psycopg2"
             except Exception:
                 driver_label = "pg8000"
+        elif ek == "mssql" and drv_ok:
+            try:
+                import pymssql  # type: ignore
+                _ = pymssql
+                driver_label = "pymssql"
+            except Exception:
+                driver_label = "pytds"
         status_txt = f"Driver Ready · {driver_label}" if drv_ok else f"Missing {meta['driver']}"
         status_cls = "#15803d" if drv_ok else "#b91c1c"
         cards.append(
@@ -139,14 +167,14 @@ def render_engine_selector_fields(form_cfg: dict[str, Any], show_test_btn: bool 
       <div>
         <div style="font-weight:700;font-size:13.5px;color:#0f172a;display:flex;align-items:center;gap:6px;">
           <span style="color:{'#b91c1c' if missing_count else '#15803d'};font-size:16px;">{'⚠' if missing_count else '✓'}</span>
-          <span>{'Driver Resolution Required' if missing_count else 'All 6 Database Drivers Active: SQLite · PyMySQL · psycopg2 / pg8000 · pymssql · oracledb'}</span>
+          <span>{'Driver Resolution Required' if missing_count else 'All 6 Database Drivers Active: SQLite · PyMySQL · pg8000 · pytds · oracledb'}</span>
         </div>
         <div class="ws-muted" style="font-size:12px;margin-top:2px;">
           {'Click the button to install all missing database drivers automatically.' if missing_count else 'Zero missing drivers. Connect directly to MySQL, MariaDB, PostgreSQL, Microsoft SQL Server, Oracle, or SQLite.'}
         </div>
       </div>
       <button type="button" class="ws-btn ws-btn-sm" id="ws-install-drivers-btn" onclick="wsInstallAllDrivers(this)" style="background:#0f172a;color:#fff;border-color:#0f172a;font-weight:600;">
-        ⚡ {'Install All Missing Drivers' if missing_count else 'Re-verify / Install All Drivers'}
+        {'Install All Missing Drivers' if missing_count else 'Re-verify Drivers'}
       </button>
     </div>
     """
@@ -251,6 +279,42 @@ def render_engine_selector_fields(form_cfg: dict[str, Any], show_test_btn: bool 
           statusEl.textContent = 'Request failed: ' + err;
         }});
       }}
+
+      function wsInstallAllDrivers(btn) {{
+        var origText = btn ? btn.textContent : '';
+        if (btn) {{
+          btn.disabled = true;
+          btn.textContent = 'Installing drivers...';
+        }}
+        var params = new URLSearchParams();
+        params.set('action', 'install_drivers');
+        fetch('/ws-admin/setup-config?format=json', {{
+          method: 'POST',
+          body: params,
+          credentials: 'same-origin'
+        }})
+        .then(function(r) {{ return r.json(); }})
+        .then(function(d) {{
+          if (btn) {{
+            btn.disabled = false;
+            btn.textContent = d.ok ? 'All Drivers Ready' : origText;
+          }}
+          var banner = document.getElementById('ws-driver-banner');
+          if (banner && d.message) {{
+            var sub = banner.querySelector('.ws-muted');
+            if (sub) sub.textContent = d.message;
+          }}
+          if (d.ok) {{
+            setTimeout(function() {{ window.location.reload(); }}, 450);
+          }}
+        }})
+        .catch(function(err) {{
+          if (btn) {{
+            btn.disabled = false;
+            btn.textContent = origText;
+          }}
+        }});
+      }}
     </script>
     """
 
@@ -295,11 +359,23 @@ def handle_setup_config(
         except Exception as exc:
             error = str(exc)
 
+        if want_json and action == "install_drivers":
+            ok, msg = install_all_database_drivers()
+            ready_map = {ek: is_driver_available(ek) for ek in SUPPORTED_DATABASES}
+            return 200 if ok else 500, "application/json; charset=utf-8", json.dumps({"ok": ok, "message": msg, "drivers": ready_map}), {}
+
         if want_json and action == "test":
             if error:
                 return 400, "application/json; charset=utf-8", json.dumps({"ok": False, "message": error}), {}
             ok, msg = test_database_connection(form_cfg)
             return 200, "application/json; charset=utf-8", json.dumps({"ok": ok, "message": msg, "engine": form_cfg["engine"]}), {}
+
+        if action == "install_drivers":
+            ok, msg = install_all_database_drivers()
+            if ok:
+                notice = msg
+            else:
+                error = msg
 
         if not error and action == "test":
             ok, msg = test_database_connection(form_cfg)

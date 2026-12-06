@@ -7,10 +7,14 @@ table prefix, content paths, security keys, and defaults.
 import json
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
 BASE_DIR = Path(__file__).resolve().parent
+_VENDOR_DIR = BASE_DIR / "ws_vendor"
+if _VENDOR_DIR.is_dir() and str(_VENDOR_DIR) not in sys.path:
+    sys.path.insert(0, str(_VENDOR_DIR))
 
 WS_VERSION = "1.0.0"
 WS_COMPAT_WP_VERSION = "6.7"

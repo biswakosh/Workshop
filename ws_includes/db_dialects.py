@@ -12,8 +12,14 @@ Supports connecting Workshop CMS to any popular database engine with 1-to-1 Word
 
 import importlib
 import re
+import sys
 import time
+from pathlib import Path
 from typing import Any
+
+_VENDOR_DIR = Path(__file__).resolve().parent.parent / "ws_vendor"
+if _VENDOR_DIR.is_dir() and str(_VENDOR_DIR) not in sys.path:
+    sys.path.insert(0, str(_VENDOR_DIR))
 
 SUPPORTED_DATABASES: dict[str, dict[str, Any]] = {
     "sqlite": {
@@ -50,7 +56,7 @@ SUPPORTED_DATABASES: dict[str, dict[str, Any]] = {
     },
     "mssql": {
         "label": "Microsoft SQL Server / Azure SQL",
-        "driver": "pymssql",
+        "driver": "pytds / pymssql",
         "default_port": 1433,
         "needs_network": True,
         "badge": "Enterprise Windows",
@@ -150,11 +156,13 @@ def is_driver_available(engine: str) -> bool:
                 pass
         return False
     if engine == "mssql":
-        try:
-            importlib.import_module("pymssql")
-            return True
-        except Exception:
-            return False
+        for mod in ("pymssql", "pytds"):
+            try:
+                importlib.import_module(mod)
+                return True
+            except Exception:
+                pass
+        return False
     if engine == "oracle":
         try:
             importlib.import_module("oracledb")
@@ -296,20 +304,39 @@ def open_network_connection(cfg: dict[str, Any]) -> tuple[Any, str]:
             return conn, f"{ver} (pg8000)"
 
     if engine == "mssql":
-        import pymssql
-        conn = pymssql.connect(
-            server=host,
-            port=str(port or 1433),
-            user=user,
-            password=password,
-            database=dbname,
-            login_timeout=8,
-            as_dict=True,
-        )
-        with conn.cursor() as cur:
-            cur.execute("SELECT @@VERSION AS v")
-            ver = str((cur.fetchone() or {}).get("v", "SQL Server")).splitlines()[0]
-        return conn, ver
+        try:
+            import pymssql
+            conn = pymssql.connect(
+                server=host,
+                port=str(port or 1433),
+                user=user,
+                password=password,
+                database=dbname,
+                login_timeout=8,
+                as_dict=True,
+            )
+            with conn.cursor() as cur:
+                cur.execute("SELECT @@VERSION AS v")
+                ver = str((cur.fetchone() or {}).get("v", "SQL Server")).splitlines()[0]
+            return conn, ver
+        except ImportError:
+            import pytds
+            conn = pytds.connect(
+                server=host,
+                port=port or 1433,
+                user=user,
+                password=password,
+                database=dbname,
+                login_timeout=8,
+                timeout=8,
+                as_dict=True,
+            )
+            with conn.cursor() as cur:
+                cur.execute("SELECT @@VERSION AS v")
+                row = cur.fetchone()
+                raw_v = row.get("v", "SQL Server") if isinstance(row, dict) else (row[0] if row else "SQL Server")
+                ver = str(raw_v).splitlines()[0]
+            return conn, f"{ver} (pytds)"
 
     if engine == "oracle":
         import oracledb

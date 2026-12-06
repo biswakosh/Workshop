@@ -4,21 +4,11 @@ This folder contains the complete desktop application launcher and OS installer 
 
 ## Folder Layout
 
-- `BKCode.exe` & `windows/BKCode.exe` — Native Win64 standalone launcher for **BKCode AI Studio**. Launches even when `Workshop CMS` server crashes, audits Python syntax / JSON configs, fixes bugs, and restores healthy server state.
-- `BKCode-Setup-6.9.0-x64.exe` & `windows/BKCode-Setup-6.9.0-x64.exe` — Self-contained Windows 64-bit installer bundling Python 3.12 embeddable runtime, desktop/start menu shortcuts, and crash recovery tooling.
-- `ai_studio_desktop.py` — 100% Python Standard Library standalone AI Studio & Crash Recovery HTTP server running on `http://127.0.0.1:3035/`.
-- `workshop_desktop.py` — Cross-platform Desktop Application & Self-Hosting Launcher for Workshop CMS (`http://127.0.0.1:3000/`).
+- `workshop_desktop.py` — Cross-platform Desktop Application & Self-Hosting Launcher (starts the local Workshop CMS server, manages hard-disk storage, opens the dashboard, and connects to `Tunnel/` for worldwide publishing).
 - `build_all.py` — Unified builder that generates desktop packages inside `windows/`, `macos/`, and `linux/`.
-- `windows/` — Contains `BKCode.exe`, `BKCode-Setup-6.9.0-x64.exe`, `WorkshopCMS.exe`, and `Workshop-CMS-Setup-6.9.0-x64.exe`.
-- `macos/` — Ready-to-install Apple Disk Image (`Workshop-CMS-6.9.0-macOS.dmg`), self-contained `Workshop CMS.app` bundle, and packagers.
-- `linux/` — Ready-to-install Debian/Ubuntu `.deb` (`workshop-cms_6.9.0_amd64.deb`), portable `WorkshopCMS-6.9.0-x86_64.AppImage`, and native ELF binary.
-
-## Running BKCode AI Studio Desktop Directly
-
-```bash
-# Launch Standalone Crash-Proof BKCode AI Studio on http://127.0.0.1:3035/
-python3 Desktop/ai_studio_desktop.py
-```
+- `windows/` — Self-contained NSIS Windows 64-bit installer (`Workshop-CMS-Setup-6.9.0-x64.exe`, includes bundled Python 3.12 runtime) and native launcher (`WorkshopCMS.exe`), plus 1-click batch scripts (`Workshop-CMS-Installer.bat`, `Workshop-CMS-Launch.bat`, `install_windows.bat`, `install_windows.ps1`).
+- `macos/` — Ready-to-install Apple Disk Image (`Workshop-CMS-6.9.0-macOS.dmg`), self-contained `Workshop CMS.app` bundle, and packagers (`build_macos_dmg.py`, `build_macos_dmg.sh`, `workshop_macos.spec`, `install_macos.command`).
+- `linux/` — Ready-to-install Debian/Ubuntu `.deb` (`workshop-cms_6.9.0_amd64.deb`), portable `WorkshopCMS-6.9.0-x86_64.AppImage`, native ELF binary (`workshop-cms`), `WorkshopCMS.AppDir`, and packagers (`build_linux_packages.py`, `install_linux.sh`).
 
 ## Running Workshop CMS Desktop Directly
 

@@ -236,6 +236,7 @@ class WorkshopSecurityEngine:
         else:
             threats_rows = '<tr><td colspan="4" class="ws-muted" style="text-align:center;padding:20px;">No blocked security threats recorded yet.</td></tr>'
 
+        allow_remember = str(get_option("ws_allow_remember_login", "1")) != "0"
         return f"""
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px;margin-bottom:24px;">
           <div class="ws-card" style="display:flex;align-items:center;gap:20px;border-left:5px solid {score_color};">
@@ -250,15 +251,15 @@ class WorkshopSecurityEngine:
             <ul style="margin:0;padding-left:18px;font-size:13.5px;">
               <li style="color:#15803d;margin-bottom:4px;">Web Application Firewall (WAF)</li>
               <li style="color:#15803d;margin-bottom:4px;">SQL Injection &amp; XSS Defense</li>
-              <li style="color:#15803d;margin-bottom:4px;">File Integrity &amp; Malware Shield</li>
-              <li style="color:#15803d;">Rate Limiting &amp; Brute Force Guard</li>
+              <li style="color:#15803d;margin-bottom:4px;">Strong Password Enforcement (PBKDF2-SHA256)</li>
+              <li style="color:#15803d;">Login Save Policy: <strong>{'Save Allowed' if allow_remember else 'Unsaved Strict Mode'}</strong></li>
             </ul>
           </div>
         </div>
 
         <div class="ws-grid-2" style="margin-bottom:24px;">
           <div class="ws-card">
-            <h3 class="ws-card-title">Shield Configuration &amp; WAF Rules</h3>
+            <h3 class="ws-card-title">Shield Configuration &amp; Session Policy</h3>
             <form method="post" action="/ws-admin/security">
               <input type="hidden" name="action" value="save_security_settings" />
               <div class="ws-field" style="display:flex;align-items:center;gap:10px;">
@@ -277,6 +278,10 @@ class WorkshopSecurityEngine:
                 <input type="checkbox" id="block_traversal" name="block_traversal" value="1" {'checked' if settings.get('block_traversal') else ''} />
                 <label for="block_traversal" style="margin:0;font-weight:600;">Block Directory Traversal &amp; LFI Exploits</label>
               </div>
+              <div class="ws-field" style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
+                <input type="checkbox" id="ws_allow_remember_login" name="ws_allow_remember_login" value="1" {'checked' if allow_remember else ''} />
+                <label for="ws_allow_remember_login" style="margin:0;font-weight:600;">Allow Saving Login (Uncheck to force Unsaved Mode)</label>
+              </div>
               <div class="ws-field">
                 <label class="ws-label">Firewall Defense Mode</label>
                 <select name="firewall_mode" class="ws-select">
@@ -285,7 +290,13 @@ class WorkshopSecurityEngine:
                   <option value="permissive" {'selected' if settings.get('firewall_mode')=='permissive' else ''}>Permissive (Audit Only)</option>
                 </select>
               </div>
-              <button type="submit" class="ws-btn ws-btn-primary">Save Security Settings</button>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+                <button type="submit" class="ws-btn ws-btn-primary">Save Security Settings</button>
+              </div>
+            </form>
+            <form method="post" action="/ws-admin/security" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--ws-border);">
+              <input type="hidden" name="action" value="unsave_all_sessions" />
+              <button type="submit" class="ws-btn ws-btn-sm ws-btn-danger">Unsave All Browser Sessions &amp; Enforce Strict Mode</button>
             </form>
           </div>
 

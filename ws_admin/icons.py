@@ -7,6 +7,21 @@ database engines, DNS registrars, file types, and UI affordances.
 from __future__ import annotations
 
 
+def workshop_brand_logo(size: int = 34) -> str:
+    """Return a crisp high-speed geometric SVG emblem for the Workshop framework."""
+    return (
+        f'<svg width="{size}" height="{size}" viewBox="0 0 36 36" fill="none" '
+        f'xmlns="http://www.w3.org/2000/svg" '
+        f'style="flex-shrink:0;display:block;" aria-hidden="true">'
+        '<rect x="1" y="1" width="34" height="34" rx="9" fill="#0F172A"/>'
+        '<rect x="1.5" y="1.5" width="33" height="33" rx="8.5" stroke="#1E293B" stroke-width="1"/>'
+        '<path d="M8.5 11.5L13.2 24.5L18 14.5L22.8 24.5L27.5 11.5" '
+        'stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<path d="M15.5 9.5L19.5 6.5L18.2 10.5H21.2L16.5 14L17.8 10.2H15.5Z" fill="#F59E0B"/>'
+        '</svg>'
+    )
+
+
 def ui_icon(name: str, size: int = 16, color: str = "currentColor") -> str:
     """Return a crisp inline SVG UI icon."""
     paths: dict[str, str] = {

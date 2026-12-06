@@ -23,20 +23,16 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-import ipaddress
-
 TUNNEL_DIR = Path(__file__).resolve().parent
 BIN_DIR = (TUNNEL_DIR / "bin").resolve()
 LOG_DIR = (TUNNEL_DIR / "logs").resolve()
 CONFIG_PATH = (TUNNEL_DIR / "tunnel_config.json").resolve()
 STATE_PATH = (TUNNEL_DIR / "logs" / "tunnel_state.json").resolve()
 ENV_PATH = (TUNNEL_DIR / ".env").resolve()
-FRPC_TOML_PATH = (TUNNEL_DIR / "frpc.toml").resolve()
 
-ALLOWED_PROVIDERS = ("frp", "cloudflare", "ngrok", "ssh_reverse")
+ALLOWED_PROVIDERS = ("cloudflare", "ngrok", "ssh_reverse")
 DOMAIN_RE = re.compile(r"^(?:[a-zA-Z0-9-]{1,63}\.)+[a-zA-Z]{2,24}$")
 PUBLIC_URL_RE = re.compile(r"https://[a-zA-Z0-9.-]+\.(?:trycloudflare\.com|ngrok-free\.app|ngrok\.io|lhr\.life)")
-FRP_VER = "0.61.1"
 
 CLOUDFLARED_RELEASE_URLS = {
     ("Linux", "x86_64"): "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64",
@@ -44,14 +40,6 @@ CLOUDFLARED_RELEASE_URLS = {
     ("Darwin", "arm64"): "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz",
     ("Darwin", "x86_64"): "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-amd64.tgz",
     ("Windows", "AMD64"): "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe",
-}
-
-FRP_RELEASE_URLS = {
-    ("Linux", "x86_64"): f"https://github.com/fatedier/frp/releases/download/v{FRP_VER}/frp_{FRP_VER}_linux_amd64.tar.gz",
-    ("Linux", "aarch64"): f"https://github.com/fatedier/frp/releases/download/v{FRP_VER}/frp_{FRP_VER}_linux_arm64.tar.gz",
-    ("Darwin", "arm64"): f"https://github.com/fatedier/frp/releases/download/v{FRP_VER}/frp_{FRP_VER}_darwin_arm64.tar.gz",
-    ("Darwin", "x86_64"): f"https://github.com/fatedier/frp/releases/download/v{FRP_VER}/frp_{FRP_VER}_darwin_amd64.tar.gz",
-    ("Windows", "AMD64"): f"https://github.com/fatedier/frp/releases/download/v{FRP_VER}/frp_{FRP_VER}_windows_amd64.zip",
 }
 
 
@@ -67,25 +55,6 @@ def _is_within(path: Path, base: Path) -> bool:
         return pr == br or str(pr).startswith(str(br) + os.sep)
     except Exception:
         return False
-
-
-def _is_valid_public_relay_target(raw_addr: str) -> bool:
-    addr = str(raw_addr or "").strip()
-    if not addr or any(ch in addr for ch in ("\n", "\r", "\"", "'", ";", " ", "\\")):
-        return False
-    try:
-        ip_obj = ipaddress.ip_address(addr)
-        return (
-            ip_obj.version == 4
-            and not ip_obj.is_private
-            and not ip_obj.is_loopback
-            and not ip_obj.is_link_local
-            and not ip_obj.is_reserved
-            and not ip_obj.is_multicast
-            and not ip_obj.is_unspecified
-        )
-    except ValueError:
-        return bool(DOMAIN_RE.fullmatch(addr))
 
 
 def _load_local_env() -> dict[str, str]:
@@ -126,17 +95,14 @@ def load_config() -> dict[str, Any]:
 
 
 def validate_port(port: int) -> int:
-    p = int(port)
-    if not (1 <= p <= 65535):
-        raise ValueError(f"Port must be between 1 and 65535 (got {port}).")
-    return p
+    if not (1024 <= int(port) <= 65535):
+        raise ValueError(f"Port must be between 1024 and 65535 (got {port}).")
+    return int(port)
 
 
 def find_tunnel_binary(provider: str) -> str | None:
     if provider == "cloudflare":
         names = ["cloudflared.exe", "cloudflared"] if platform.system() == "Windows" else ["cloudflared"]
-    elif provider == "frp":
-        names = ["frpc.exe", "frpc"] if platform.system() == "Windows" else ["frpc"]
     elif provider == "ngrok":
         names = ["ngrok.exe", "ngrok"] if platform.system() == "Windows" else ["ngrok"]
     elif provider == "ssh_reverse":
@@ -194,114 +160,6 @@ def install_cloudflared() -> Path:
     return dest
 
 
-def install_frpc() -> Path:
-    _ensure_dirs()
-    sys_name = platform.system()
-    arch = platform.machine()
-    if arch in ("x86_64", "amd64", "AMD64"):
-        arch_key = "AMD64" if sys_name == "Windows" else "x86_64"
-    elif arch in ("arm64", "aarch64"):
-        arch_key = "arm64" if sys_name == "Darwin" else "aarch64"
-    else:
-        arch_key = arch
-
-    url = FRP_RELEASE_URLS.get((sys_name, arch_key))
-    if not url:
-        raise RuntimeError(f"Unsupported OS/architecture for frpc auto-download: {sys_name}/{arch}")
-
-    if url.endswith(".zip"):
-        import zipfile
-        zip_path = BIN_DIR / "frp.zip"
-        urllib.request.urlretrieve(url, str(zip_path))
-        dest = BIN_DIR / "frpc.exe"
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            for name in zf.namelist():
-                if name.endswith("/frpc.exe") or name == "frpc.exe":
-                    dest.write_bytes(zf.read(name))
-                    break
-        zip_path.unlink(missing_ok=True)
-        return dest
-
-    import tarfile
-    tgz_path = BIN_DIR / "frp.tar.gz"
-    urllib.request.urlretrieve(url, str(tgz_path))
-    dest = BIN_DIR / "frpc"
-    with tarfile.open(tgz_path, "r:gz") as tf:
-        for m in tf.getmembers():
-            if (m.name.endswith("/frpc") or m.name == "frpc") and m.isfile():
-                data = tf.extractfile(m)
-                if data:
-                    dest.write_bytes(data.read())
-                    os.chmod(dest, 0o755)
-                    break
-    tgz_path.unlink(missing_ok=True)
-    if not dest.is_file():
-        raise RuntimeError("Could not extract frpc binary from release archive.")
-    return dest
-
-
-def write_frpc_toml(
-    server_addr: str,
-    server_port: int = 7000,
-    auth_token: str = "",
-    local_port: int = 3000,
-    custom_domains: list[str] | None = None,
-) -> Path:
-    if not _is_valid_public_relay_target(server_addr):
-        raise ValueError("Relay Server Address must be a valid public IPv4 or domain name (private IPs are blocked).")
-    s_port = validate_port(server_port)
-    l_port = validate_port(local_port)
-    clean_tok = str(auth_token or "").strip()
-    if any(ch in clean_tok for ch in ("\n", "\r", "\"", "'")):
-        raise ValueError("Invalid characters in FRP token.")
-
-    valid_domains = []
-    for d in (custom_domains or []):
-        dom = str(d or "").strip().lower()
-        if DOMAIN_RE.fullmatch(dom) and dom not in valid_domains:
-            valid_domains.append(dom)
-
-    lines = [
-        f'serverAddr = "{server_addr.strip()}"',
-        f"serverPort = {s_port}",
-    ]
-    if clean_tok:
-        lines.extend([
-            'auth.method = "token"',
-            f'auth.token = "{clean_tok}"',
-        ])
-
-    if valid_domains:
-        dom_toml = ", ".join(f'"{d}"' for d in valid_domains)
-        lines.extend([
-            "",
-            "[[proxies]]",
-            'name = "workshop_web_http"',
-            'type = "http"',
-            'localIP = "127.0.0.1"',
-            f"localPort = {l_port}",
-            f"customDomains = [{dom_toml}]",
-        ])
-    else:
-        lines.extend([
-            "",
-            "[[proxies]]",
-            'name = "workshop_web_tcp"',
-            'type = "tcp"',
-            'localIP = "127.0.0.1"',
-            f"localPort = {l_port}",
-            "remotePort = 8080",
-        ])
-
-    _ensure_dirs()
-    FRPC_TOML_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    try:
-        os.chmod(FRPC_TOML_PATH, 0o600)
-    except Exception:
-        pass
-    return FRPC_TOML_PATH
-
-
 def build_command(
     provider: str,
     mode: str,
@@ -315,36 +173,21 @@ def build_command(
     host = "127.0.0.1" if local_host in ("127.0.0.1", "localhost", "0.0.0.0") else "127.0.0.1"
     binary = find_tunnel_binary(provider)
     if not binary:
-        hint = "--install-frp" if provider == "frp" else "--install-cloudflared"
         raise FileNotFoundError(
-            f"'{provider}' binary not found. Install it or run with {hint}."
+            f"'{provider}' binary not found. Install it or run with --install-cloudflared."
         )
 
     proc_env = dict(env)
-    if provider == "frp":
-        srv_addr = proc_env.get("WORKSHOP_FRP_SERVER", "").strip()
-        srv_port = int(proc_env.get("WORKSHOP_FRP_PORT") or 7000)
-        tok = proc_env.get("WORKSHOP_FRP_TOKEN", "").strip()
-        doms_raw = proc_env.get("WORKSHOP_PUBLIC_DOMAIN", "")
-        doms = [d.strip() for d in doms_raw.split(",") if d.strip()]
-        if srv_addr:
-            cfg_path = write_frpc_toml(srv_addr, srv_port, tok, port, doms)
-        elif FRPC_TOML_PATH.is_file():
-            cfg_path = FRPC_TOML_PATH
-        else:
-            raise RuntimeError("Set WORKSHOP_FRP_SERVER in Tunnel/.env or Admin -> Public IPv4 Relay.")
-        return [binary, "-c", str(cfg_path)], proc_env
-
     if provider == "cloudflare":
         if mode == "named":
             token = proc_env.get("CLOUDFLARE_TUNNEL_TOKEN", "").strip()
             if token:
-                return [binary, "tunnel", "--no-autoupdate", "--protocol", "http2", "run", "--token", token], proc_env
+                return [binary, "tunnel", "--no-autoupdate", "run", "--token", token], proc_env
             cfg_yml = TUNNEL_DIR / "cloudflared-config.yml"
             if cfg_yml.is_file():
-                return [binary, "tunnel", "--no-autoupdate", "--protocol", "http2", "--config", str(cfg_yml), "run"], proc_env
+                return [binary, "tunnel", "--no-autoupdate", "--config", str(cfg_yml), "run"], proc_env
             raise RuntimeError("Set CLOUDFLARE_TUNNEL_TOKEN in Tunnel/.env or environment for named mode.")
-        return [binary, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", f"http://{host}:{port}"], proc_env
+        return [binary, "tunnel", "--no-autoupdate", "--url", f"http://{host}:{port}"], proc_env
 
     if provider == "ngrok":
         return [binary, "http", f"{host}:{port}", "--log=stdout"], proc_env
@@ -443,20 +286,6 @@ def run_tunnel(
                                 "pid": proc.pid,
                                 "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                             })
-                        elif provider == "frp" and "start proxy success" in line.lower():
-                            srv_ip = proc_env.get("WORKSHOP_FRP_SERVER", "").strip()
-                            public_url = f"http://{srv_ip}" if srv_ip else "frp-relay-online"
-                            print(f"\n[Workshop Tunnel] FRP PUBLIC IPv4 RELAY ONLINE: {srv_ip}\n")
-                            _write_state({
-                                "status": "online",
-                                "provider": "frp",
-                                "mode": "relay",
-                                "local_url": f"http://{local_host}:{port}",
-                                "public_url": public_url,
-                                "public_ip": srv_ip,
-                                "pid": proc.pid,
-                                "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                            })
                     if stop_requested:
                         proc.terminate()
                         break
@@ -503,19 +332,12 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=None, help="Local Workshop CMS port (default 3000)")
     parser.add_argument("--no-restart", action="store_true", help="Do not auto-reconnect on disconnect")
     parser.add_argument("--install-cloudflared", action="store_true", help="Download cloudflared into Tunnel/bin/")
-    parser.add_argument("--install-frp", action="store_true", help="Download frpc Public IPv4 relay client into Tunnel/bin/")
     parser.add_argument("--status", action="store_true", help="Show tunnel diagnostics and binary availability")
     args = parser.parse_args()
 
     if args.install_cloudflared:
         dest = install_cloudflared()
         print(f"Installed cloudflared to: {dest}")
-        if not args.provider and not args.status and not args.install_frp:
-            return 0
-
-    if args.install_frp:
-        dest = install_frpc()
-        print(f"Installed frpc to: {dest}")
         if not args.provider and not args.status:
             return 0
 

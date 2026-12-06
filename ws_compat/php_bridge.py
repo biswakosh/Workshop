@@ -288,6 +288,9 @@ def render_classic_php_theme(
 
         def _repl(m: re.Match) -> str:
             code = m.group(1).strip()
+            if "the_classic_docs_portal" in code or "wp_classic_docs_portal" in code:
+                from ws_compat.theme_engine import render_classic_docs_portal
+                return render_classic_docs_portal(theme_slug, site_ctx)
             if "the_framework_landing" in code or "wp_framework_landing" in code:
                 from ws_compat.theme_engine import render_framework_landing_showcase
                 return render_framework_landing_showcase(theme_slug, site_ctx)
@@ -297,7 +300,18 @@ def render_classic_php_theme(
             if "wp_head" in code or "ws_head" in code:
                 head_extra = "\n".join(str(x) for x in do_action("ws_head"))
                 enq_head = render_enqueued_head_assets()
-                return f'<link rel="stylesheet" href="{theme_url}/style.css" />\n{enq_head}\n{head_extra}'
+                css_file = theme_dir / "style.css"
+                ver_q = ""
+                if css_file.exists():
+                    st = css_file.stat()
+                    ver_q = f"?ver={int(st.st_mtime)}_{st.st_size}"
+                fonts_link = (
+                    '<link rel="icon" type="image/png" href="/ws-admin/images/workshop-logo.png" />\n'
+                    '<link rel="preconnect" href="https://fonts.googleapis.com" />\n'
+                    '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />\n'
+                    '<link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />'
+                )
+                return f'{fonts_link}\n<link rel="stylesheet" href="{theme_url}/style.css{ver_q}" />\n{enq_head}\n{head_extra}'
             if "wp_footer" in code or "ws_footer" in code:
                 foot_extra = "\n".join(str(x) for x in do_action("ws_footer"))
                 enq_foot = render_enqueued_footer_assets()

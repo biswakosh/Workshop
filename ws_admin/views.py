@@ -26,11 +26,17 @@ from ws_admin.views_public_html import handle_public_html_admin
 from ws_compat.plugin_engine import delete_plugin, install_plugin_zip, list_plugins, toggle_plugin
 from ws_compat.theme_engine import delete_theme, install_theme_zip, list_themes
 from ws_includes.auth import (
+    count_user_sessions,
     create_application_password,
     current_user_can,
+    generate_strong_password,
     hash_password,
+    is_remember_login_allowed,
     list_application_passwords,
+    revoke_all_sessions,
     revoke_application_password,
+    revoke_user_sessions,
+    validate_strong_password,
 )
 from ws_includes.db import (
     get_option,
@@ -494,10 +500,15 @@ def handle_admin_request(
         if method == "POST" and form.get("action") == "add_user":
             login = str(form.get("user_login", "")).strip()
             email = str(form.get("user_email", "")).strip()
-            pw = str(form.get("user_pass", "")).strip() or secrets.token_urlsafe(12)
+            pw = str(form.get("user_pass", ""))
             role = str(form.get("user_role", "author"))
             display = str(form.get("display_name", "")).strip() or login
-            if login and email:
+            ok_pw, pw_msg = validate_strong_password(pw, login)
+            if not login or not email:
+                error = "Username and email are required."
+            elif not ok_pw:
+                error = pw_msg
+            else:
                 try:
                     wsdb.execute(
                         f"""
@@ -507,7 +518,7 @@ def handle_admin_request(
                         """,
                         (login, hash_password(pw), slugify(login), email, now_iso(), display, role),
                     )
-                    notice = f"Created user '{login}'."
+                    notice = f"Created user '{login}' with verified strong password."
                 except Exception as exc:
                     error = f"Could not create user: {exc}"
         elif query.get("delete") and query["delete"].isdigit() and int(query["delete"]) != current_user["ID"]:
@@ -524,20 +535,44 @@ def handle_admin_request(
                 app_name = str(form.get("app_name", "")).strip() or "API Client"
                 _, generated_app_pw = create_application_password(current_user["ID"], app_name)
                 notice = f"Application password generated for '{app_name}'. Copy it now — it will not be shown again."
+            elif act == "save_session_policy":
+                if not current_user_can(current_user, "manage_options"):
+                    error = "Administrator permission required to change global login save policy."
+                else:
+                    allow_save = "1" if str(form.get("ws_allow_remember_login", "0")) == "1" else "0"
+                    update_option("ws_allow_remember_login", allow_save)
+                    if allow_save == "0":
+                        revoke_user_sessions(current_user["ID"], except_sid=current_user.get("_session_id"))
+                        notice = "Login saving disabled (Unsaved Mode active). Other saved sessions have been revoked."
+                    else:
+                        notice = "Login saving enabled. Users may choose to save sessions on login."
+            elif act == "unsave_sessions":
+                removed = revoke_user_sessions(current_user["ID"], except_sid=current_user.get("_session_id"))
+                if current_user_can(current_user, "manage_options") and str(form.get("disable_remember_policy", "")) == "1":
+                    update_option("ws_allow_remember_login", "0")
+                    notice = f"Revoked {removed} saved session(s) and switched login policy to Unsaved Mode."
+                else:
+                    notice = f"Unsaved and revoked {removed} other active session(s)."
             else:
                 display = str(form.get("display_name", current_user["display_name"])).strip()
                 email = str(form.get("user_email", current_user["user_email"])).strip()
                 bio = str(form.get("description", "")).strip()
                 color_scheme = str(form.get("admin_color", "workshop"))
-                new_pw = str(form.get("new_password", "")).strip()
-                wsdb.execute(f"UPDATE {p}users SET display_name = ?, user_email = ? WHERE ID = ?", (display, email, current_user["ID"]))
+                new_pw = str(form.get("new_password", ""))
                 if new_pw:
-                    wsdb.execute(f"UPDATE {p}users SET user_pass = ? WHERE ID = ?", (hash_password(new_pw), current_user["ID"]))
-                update_user_meta(current_user["ID"], "admin_color", color_scheme)
-                update_user_meta(current_user["ID"], "description", bio)
-                current_user["display_name"] = display
-                current_user["user_email"] = email
-                notice = "Profile & Admin Color Scheme updated."
+                    ok_pw, pw_msg = validate_strong_password(new_pw, current_user["user_login"])
+                    if not ok_pw:
+                        error = pw_msg
+                if not error:
+                    wsdb.execute(f"UPDATE {p}users SET display_name = ?, user_email = ? WHERE ID = ?", (display, email, current_user["ID"]))
+                    if new_pw:
+                        wsdb.execute(f"UPDATE {p}users SET user_pass = ? WHERE ID = ?", (hash_password(new_pw), current_user["ID"]))
+                        revoke_user_sessions(current_user["ID"], except_sid=current_user.get("_session_id"))
+                    update_user_meta(current_user["ID"], "admin_color", color_scheme)
+                    update_user_meta(current_user["ID"], "description", bio)
+                    current_user["display_name"] = display
+                    current_user["user_email"] = email
+                    notice = "Profile & strong password updated." if new_pw else "Profile & Admin Color Scheme updated."
         elif query.get("revoke_app"):
             revoke_application_password(current_user["ID"], query["revoke_app"])
             notice = "Application password revoked."
@@ -618,7 +653,15 @@ def handle_admin_request(
                     "firewall_mode": str(form.get("firewall_mode", "paranoid")),
                 }
                 update_option("ws_security_settings", sec_cfg)
-                notice = "Security settings updated successfully."
+                allow_save = "1" if str(form.get("ws_allow_remember_login", "0")) == "1" else "0"
+                update_option("ws_allow_remember_login", allow_save)
+                if allow_save == "0":
+                    revoke_all_sessions(except_sid=current_user.get("_session_id"))
+                notice = "Security & login save policy settings updated successfully."
+            elif action == "unsave_all_sessions":
+                removed = revoke_all_sessions(except_sid=current_user.get("_session_id"))
+                update_option("ws_allow_remember_login", "0")
+                notice = f"Unsaved all sessions ({removed} cleared) and enforced Unsaved Login Mode."
             elif action == "clear_threat_logs":
                 update_option("ws_security_threat_logs", [])
                 notice = "Threat logs cleared."
@@ -629,12 +672,6 @@ def handle_admin_request(
         if not current_user_can(current_user, "manage_options"):
             return 403, "text/html; charset=utf-8", render_admin_shell("Access Denied", "dashboard", "<div class='ws-card'><p>Administrator privileges required for Public html.</p></div>", current_user, "", "Forbidden"), {}
         return handle_public_html_admin(method, current_user, query, form, files)
-
-    if sub == "/ai-studio":
-        if not current_user_can(current_user, "manage_options"):
-            return 403, "text/html; charset=utf-8", render_admin_shell("Access Denied", "dashboard", "<div class='ws-card'><p>Administrator privileges required for AI Studio.</p></div>", current_user, "", "Forbidden"), {}
-        from ws_admin.views_ai_studio import handle_ai_studio_admin
-        return handle_ai_studio_admin(method, current_user, query, form)
 
     if sub in ("/app-studio", "/baas-models", "/app-builder", "/api-keys"):
         if not current_user_can(current_user, "manage_options"):
@@ -1619,6 +1656,7 @@ def _view_themes(user: dict[str, Any], notice: str, error: str) -> str:
               <span style="font-size:12.5px;font-weight:600;color:{'#15803d' if t['active'] else '#64748b'};">{'Active Theme' if t['active'] else 'Available'}</span>
               <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                 {action_btn}
+                <a href="/?ws_theme_preview={esc_attr(t['slug'])}" target="_blank" class="ws-btn ws-btn-sm">Preview ↗</a>
                 <a href="/ws-admin/theme-editor?theme={esc_attr(t['slug'])}" class="ws-btn ws-btn-sm">Files</a>
                 {delete_btn}
               </div>
@@ -1874,7 +1912,13 @@ def _view_users(user: dict[str, Any], notice: str, error: str) -> str:
           <div class="ws-field"><label class="ws-label">Username</label><input class="ws-input" type="text" name="user_login" required /></div>
           <div class="ws-field"><label class="ws-label">Display Name</label><input class="ws-input" type="text" name="display_name" /></div>
           <div class="ws-field"><label class="ws-label">Email</label><input class="ws-input" type="email" name="user_email" required /></div>
-          <div class="ws-field"><label class="ws-label">Password</label><input class="ws-input" type="password" name="user_pass" required /></div>
+          <div class="ws-field">
+            <label class="ws-label">Strong Password</label>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <input id="ws_add_user_pw" class="ws-input mono" type="password" name="user_pass" placeholder="Min 10 chars (A-Z, a-z, 0-9, symbol)" required style="flex:1;" />
+              <button type="button" class="ws-btn ws-btn-sm" onclick="wsGenAdminPw('ws_add_user_pw');">Generate</button>
+            </div>
+          </div>
           <div class="ws-field">
             <label class="ws-label">Role</label>
             <select name="user_role" class="ws-select">
@@ -1889,6 +1933,16 @@ def _view_users(user: dict[str, Any], notice: str, error: str) -> str:
         </form>
       </div>
     </div>
+    <script>
+      function wsGenAdminPw(id) {{
+        var u='ABCDEFGHJKLMNPQRSTUVWXYZ', l='abcdefghijkmnopqrstuvwxyz', d='23456789', s='!@#$%&*-_=+?';
+        var all=u+l+d+s, arr=[u[Math.floor(Math.random()*u.length)], l[Math.floor(Math.random()*l.length)], d[Math.floor(Math.random()*d.length)], s[Math.floor(Math.random()*s.length)]];
+        for (var i=4; i<16; i++) arr.push(all[Math.floor(Math.random()*all.length)]);
+        arr.sort(function(){{ return Math.random()-0.5; }});
+        var el = document.getElementById(id);
+        if (el) {{ el.value = arr.join(''); el.type = 'text'; }}
+      }}
+    </script>
     """
     return render_admin_shell("Users", "users", body, user, notice, error, active_submenu="all-users")
 
@@ -1896,6 +1950,8 @@ def _view_users(user: dict[str, Any], notice: str, error: str) -> str:
 def _view_profile(user: dict[str, Any], notice: str, error: str, generated_app_pw: str = "") -> str:
     cur_scheme = str(get_user_meta(user["ID"], "admin_color", "workshop") or "workshop")
     bio = str(get_user_meta(user["ID"], "description", ""))
+    allow_remember = is_remember_login_allowed()
+    session_count = count_user_sessions(user["ID"])
     scheme_cards = "".join(
         f'<label style="display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid {"#b45309" if k == cur_scheme else "#e2e8f0"};border-radius:6px;cursor:pointer;">'
         f'<input type="radio" name="admin_color" value="{k}" {"checked" if k == cur_scheme else ""} />'
@@ -1924,7 +1980,7 @@ def _view_profile(user: dict[str, Any], notice: str, error: str, generated_app_p
     {pw_banner}
     <div class="ws-grid-2" style="align-items:start;">
       <div class="ws-card">
-        <h3 class="ws-card-title">Personal Options &amp; Account</h3>
+        <h3 class="ws-card-title">Personal Options &amp; Strong Password</h3>
         <form method="post" action="/ws-admin/profile">
           <input type="hidden" name="action" value="update_profile" />
           <div class="ws-field">
@@ -1935,26 +1991,75 @@ def _view_profile(user: dict[str, Any], notice: str, error: str, generated_app_p
           <div class="ws-field"><label class="ws-label">Display Name</label><input class="ws-input" type="text" name="display_name" value="{esc_attr(user['display_name'])}" required /></div>
           <div class="ws-field"><label class="ws-label">Email</label><input class="ws-input" type="email" name="user_email" value="{esc_attr(user['user_email'])}" required /></div>
           <div class="ws-field"><label class="ws-label">Biographical Info</label><textarea class="ws-textarea" name="description" rows="3">{esc_html(bio)}</textarea></div>
-          <div class="ws-field"><label class="ws-label">New Password (leave blank to keep current)</label><input class="ws-input" type="password" name="new_password" /></div>
+          <div class="ws-field">
+            <label class="ws-label">New Strong Password (leave blank to keep current)</label>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <input id="ws_profile_new_pw" class="ws-input mono" type="password" name="new_password" placeholder="Min 10 chars (A-Z, a-z, 0-9, symbol)" autocomplete="new-password" style="flex:1;" />
+              <button type="button" class="ws-btn ws-btn-sm" onclick="wsGenProfilePw();">Generate</button>
+              <button type="button" class="ws-btn ws-btn-sm" onclick="var p=document.getElementById('ws_profile_new_pw');if(p.type==='password'){{p.type='text';this.textContent='Hide';}}else{{p.type='password';this.textContent='Show';}}">Show</button>
+            </div>
+            <div class="ws-muted" style="font-size:12px;margin-top:4px;">Changing your password automatically invalidates other saved browser sessions.</div>
+          </div>
           <button type="submit" class="ws-btn ws-btn-primary">Update Profile</button>
         </form>
       </div>
-      <div class="ws-card">
-        <h3 class="ws-card-title">Application Passwords (REST API)</h3>
-        <p class="ws-muted">Create scoped application passwords for authenticating external Python/CLI scripts against <code>/ws-json/ws/v2/</code> via HTTP Basic Auth.</p>
-        <form method="post" action="/ws-admin/profile" style="display:flex;gap:8px;margin-bottom:16px;">
-          <input type="hidden" name="action" value="create_app_pw" />
-          <input class="ws-input" type="text" name="app_name" placeholder="Application name (e.g. Deploy Script)" required />
-          <button type="submit" class="ws-btn ws-btn-dark">Add New</button>
-        </form>
-        <div class="ws-table-wrap">
-          <table class="ws-table">
-            <thead><tr><th>Name</th><th>Created</th><th>Last Used</th><th></th></tr></thead>
-            <tbody>{app_rows}</tbody>
-          </table>
+      <div style="display:grid;gap:20px;">
+        <div class="ws-card">
+          <h3 class="ws-card-title">Login Save &amp; Unsave Session Policy</h3>
+          <p class="ws-muted" style="margin-top:-4px;">
+            Active sessions for your account: <strong class="tabular-nums">{session_count}</strong> · Current mode:
+            <strong style="color:{'#15803d' if allow_remember else '#b45309'};">{'Save Allowed (Remember Me Enabled)' if allow_remember else 'Unsaved Mode (Always Fresh Login)'}</strong>
+          </p>
+          <form method="post" action="/ws-admin/profile" style="margin-bottom:14px;">
+            <input type="hidden" name="action" value="save_session_policy" />
+            <div class="ws-field">
+              <label style="display:flex;align-items:flex-start;gap:8px;margin-bottom:8px;cursor:pointer;">
+                <input type="radio" name="ws_allow_remember_login" value="1" {'checked' if allow_remember else ''} style="margin-top:3px;" />
+                <span><strong>Allow Saving Login</strong> — Admins &amp; users may stay signed in for 14 days and remember their username.</span>
+              </label>
+              <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;">
+                <input type="radio" name="ws_allow_remember_login" value="0" {'checked' if not allow_remember else ''} style="margin-top:3px;" />
+                <span><strong>Keep Login Unsaved (Strict)</strong> — Disables Remember Me and uses browser-window session cookies only.</span>
+              </label>
+            </div>
+            <button type="submit" class="ws-btn ws-btn-dark">Save Session Policy</button>
+          </form>
+          <div style="padding-top:12px;border-top:1px solid var(--ws-border);display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <form method="post" action="/ws-admin/profile" style="margin:0;">
+              <input type="hidden" name="action" value="unsave_sessions" />
+              <input type="hidden" name="disable_remember_policy" value="1" />
+              <button type="submit" class="ws-btn ws-btn-sm ws-btn-danger" onclick="try{{localStorage.removeItem('ws_saved_username');}}catch(e){{}}">Unsave &amp; Revoke Other Sessions</button>
+            </form>
+            <a href="/ws-login?action=forget" class="ws-btn ws-btn-sm" onclick="try{{sessionStorage.removeItem('ws_sid');localStorage.removeItem('ws_saved_username');}}catch(e){{}}">Unsave Current Browser &amp; Log Out</a>
+          </div>
+        </div>
+        <div class="ws-card">
+          <h3 class="ws-card-title">Application Passwords (REST API)</h3>
+          <p class="ws-muted">Create scoped application passwords for authenticating external Python/CLI scripts against <code>/ws-json/ws/v2/</code> via HTTP Basic Auth.</p>
+          <form method="post" action="/ws-admin/profile" style="display:flex;gap:8px;margin-bottom:16px;">
+            <input type="hidden" name="action" value="create_app_pw" />
+            <input class="ws-input" type="text" name="app_name" placeholder="Application name (e.g. Deploy Script)" required />
+            <button type="submit" class="ws-btn ws-btn-dark">Add New</button>
+          </form>
+          <div class="ws-table-wrap">
+            <table class="ws-table">
+              <thead><tr><th>Name</th><th>Created</th><th>Last Used</th><th></th></tr></thead>
+              <tbody>{app_rows}</tbody>
+            </table>
+          </div>
         </div>
       </div>
     </div>
+    <script>
+      function wsGenProfilePw() {{
+        var u='ABCDEFGHJKLMNPQRSTUVWXYZ', l='abcdefghijkmnopqrstuvwxyz', d='23456789', s='!@#$%&*-_=+?';
+        var all=u+l+d+s, arr=[u[Math.floor(Math.random()*u.length)], l[Math.floor(Math.random()*l.length)], d[Math.floor(Math.random()*d.length)], s[Math.floor(Math.random()*s.length)]];
+        for (var i=4; i<16; i++) arr.push(all[Math.floor(Math.random()*all.length)]);
+        arr.sort(function(){{ return Math.random()-0.5; }});
+        var el = document.getElementById('ws_profile_new_pw');
+        if (el) {{ el.value = arr.join(''); el.type = 'text'; }}
+      }}
+    </script>
     """
     return render_admin_shell("Profile", "users", body, user, notice, error, active_submenu="profile")
 
@@ -2226,7 +2331,13 @@ def _view_user_new(user: dict[str, Any], notice: str, error: str) -> str:
         <div class="ws-field"><label class="ws-label">Username (required)</label><input class="ws-input" type="text" name="user_login" required /></div>
         <div class="ws-field"><label class="ws-label">Display Name</label><input class="ws-input" type="text" name="display_name" /></div>
         <div class="ws-field"><label class="ws-label">Email (required)</label><input class="ws-input" type="email" name="user_email" required /></div>
-        <div class="ws-field"><label class="ws-label">Password (required)</label><input class="ws-input" type="password" name="user_pass" required /></div>
+        <div class="ws-field">
+          <label class="ws-label">Strong Password (required)</label>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input id="ws_new_user_pw" class="ws-input mono" type="password" name="user_pass" placeholder="Min 10 chars (A-Z, a-z, 0-9, symbol)" required style="flex:1;" />
+            <button type="button" class="ws-btn ws-btn-sm" onclick="(function(){{var u='ABCDEFGHJKLMNPQRSTUVWXYZ',l='abcdefghijkmnopqrstuvwxyz',d='23456789',s='!@#$%&*-_=+?';var all=u+l+d+s,arr=[u[0],l[1],d[2],s[3]];for(var i=4;i<16;i++)arr.push(all[Math.floor(Math.random()*all.length)]);arr.sort(function(){{return Math.random()-0.5;}});var el=document.getElementById('ws_new_user_pw');el.value=arr.join('');el.type='text';}})();">Generate</button>
+          </div>
+        </div>
         <div class="ws-field">
           <label class="ws-label">Role</label>
           <select name="user_role" class="ws-select">

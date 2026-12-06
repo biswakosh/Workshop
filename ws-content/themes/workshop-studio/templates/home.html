@@ -2,42 +2,6 @@
 
 <main class="wp-block-group ws-studio-main">
   <!-- wp:workshop-framework-landing /-->
-
-  <!-- wp:public-html-projects /-->
-
-  <section class="ws-fw-section alignwide" style="padding-top:2.5rem;padding-bottom:3rem;">
-    <div class="ws-fw-sec-head">
-      <div>
-        <p class="ws-fw-kicker">Publications &amp; Updates</p>
-        <h2 class="ws-fw-sec-title">From the Workshop Publication</h2>
-        <p class="ws-fw-sec-sub">Articles, release notes, and documentation updates powered by the native CMS engine.</p>
-      </div>
-      <a href="/ws-admin/edit" class="ws-fw-btn-outline ws-fw-btn-sm">Browse All Articles →</a>
-    </div>
-
-    <!-- wp:query {"query":{"perPage":3,"postType":"post"}} -->
-    <div class="wp-block-query alignwide ws-fw-posts-grid-wrap">
-      <!-- wp:post-template -->
-        <article class="ws-fw-post-card">
-          <!-- wp:post-featured-image {"isLink":true} /-->
-          <div class="ws-fw-card-meta">
-            <!-- wp:post-terms {"term":"category"} /-->
-            <span>·</span>
-            <!-- wp:post-date /-->
-          </div>
-          <!-- wp:post-title {"level":3,"isLink":true} /-->
-          <!-- wp:post-excerpt /-->
-        </article>
-      <!-- /wp:post-template -->
-      <!-- wp:query-no-results -->
-        <div class="ws-fw-empty">
-          <p>No articles published yet. <a href="/ws-admin/post-new">Create an article in Workshop Admin</a>.</p>
-        </div>
-      <!-- /wp:query-no-results -->
-      <!-- wp:query-pagination /-->
-    </div>
-    <!-- /wp:query -->
-  </section>
 </main>
 
 <!-- wp:template-part {"slug":"footer"} /-->
