@@ -65,7 +65,7 @@ Download the complete high-resolution platform architectural presentation, facil
       <td align="left" style="padding-left: 16px;">
         <h3 style="margin: 0 0 4px; font-size: 16px; color: #0f172a;">
           <a href="./public/assets/aistudio/Workshop_888_a9d2adb7.pdf" style="text-decoration: none; color: #0284c7;">
-            Workshop 888: High-Speed Framework for Web Applications, SaaS &amp; Modern Software (PDF)
+            Workshop: High-Speed Framework for Web Applications, SaaS &amp; Modern Software (PDF)
           </a>
         </h3>
         <p style="margin: 0 0 8px; font-size: 13px; color: #475569;">
