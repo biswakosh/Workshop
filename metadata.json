@@ -1,6 +1,6 @@
 {
-  "name": "Workshop CMS",
-  "description": "Workshop — Open-source Python & Django-style Content Management System with full WordPress theme and plugin compatibility.",
+  "name": "Workshop",
+  "description": "Workshop messaging platform with pure AMOLED black dark mode UI, interactive voice notes, and seamless Python integration (PyWebView, FastAPI, Bot API).",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

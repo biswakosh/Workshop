@@ -36,7 +36,6 @@ def ws_main(
 
     per_page = int(get_option("posts_per_page", "6") or 6)
     paged = int(query.get("paged", "1")) if str(query.get("paged", "1")).isdigit() else 1
-    preview_theme = str(query.get("ws_theme_preview") or query.get("wp_theme_preview") or "").strip()
 
     # Plain permalink ?p=123
     if query.get("p", "").isdigit():
@@ -44,7 +43,7 @@ def ws_main(
         if post:
             q = WS_Query(posts_per_page=per_page)
             vtype = "page" if post["post_type"] == "page" else "single"
-            return 200, "text/html; charset=utf-8", render_frontend_page(vtype, q, current_user, single_post=post, preview_theme=preview_theme), {}
+            return 200, "text/html; charset=utf-8", render_frontend_page(vtype, q, current_user, single_post=post), {}
 
     # Search ?s=...
     if query.get("s"):
@@ -53,7 +52,7 @@ def ws_main(
         return (
             200,
             "text/html; charset=utf-8",
-            render_frontend_page("search", q, current_user, archive_title=f"Search Results for: {search_term}", preview_theme=preview_theme),
+            render_frontend_page("search", q, current_user, archive_title=f"Search Results for: {search_term}"),
             {},
         )
 
@@ -65,9 +64,9 @@ def ws_main(
                 front_page = get_post_by_id(int(front_id))
                 if front_page:
                     q = WS_Query(posts_per_page=per_page)
-                    return 200, "text/html; charset=utf-8", render_frontend_page("page", q, current_user, single_post=front_page, preview_theme=preview_theme), {}
+                    return 200, "text/html; charset=utf-8", render_frontend_page("page", q, current_user, single_post=front_page), {}
         q = WS_Query(post_type="post", posts_per_page=per_page, paged=paged)
-        return 200, "text/html; charset=utf-8", render_frontend_page("home", q, current_user, preview_theme=preview_theme), {}
+        return 200, "text/html; charset=utf-8", render_frontend_page("home", q, current_user), {}
 
     parts = clean.split("/")
     if parts[0] == "category" and len(parts) >= 2:
@@ -76,7 +75,7 @@ def ws_main(
         return (
             200,
             "text/html; charset=utf-8",
-            render_frontend_page("archive", q, current_user, archive_title=f"Category: {slug.replace('-', ' ').title()}", preview_theme=preview_theme),
+            render_frontend_page("archive", q, current_user, archive_title=f"Category: {slug.replace('-', ' ').title()}"),
             {},
         )
 
@@ -86,7 +85,7 @@ def ws_main(
         return (
             200,
             "text/html; charset=utf-8",
-            render_frontend_page("archive", q, current_user, archive_title=f"Tag: {slug.replace('-', ' ').title()}", preview_theme=preview_theme),
+            render_frontend_page("archive", q, current_user, archive_title=f"Tag: {slug.replace('-', ' ').title()}"),
             {},
         )
 
@@ -96,7 +95,7 @@ def ws_main(
     if post:
         q = WS_Query(posts_per_page=per_page)
         vtype = "page" if post["post_type"] == "page" else "single"
-        return 200, "text/html; charset=utf-8", render_frontend_page(vtype, q, current_user, single_post=post, preview_theme=preview_theme), {}
+        return 200, "text/html; charset=utf-8", render_frontend_page(vtype, q, current_user, single_post=post), {}
 
     # Allow plugins to filter template routing before 404
     custom = apply_filters("ws_template_redirect", None, path, query, current_user)
@@ -104,4 +103,4 @@ def ws_main(
         return custom
 
     q = WS_Query(posts_per_page=per_page)
-    return 404, "text/html; charset=utf-8", render_frontend_page("404", q, current_user, preview_theme=preview_theme), {}
+    return 404, "text/html; charset=utf-8", render_frontend_page("404", q, current_user), {}

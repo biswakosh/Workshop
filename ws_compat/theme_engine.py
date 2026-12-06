@@ -32,12 +32,12 @@ from ws_admin.views_public_html import get_public_html_settings, list_public_htm
 from ws_includes.db_manager import get_database_stats, audit_wordpress_parity
 from ws_compat.framework_bridge import list_mounted_apps, list_collections
 from ws_includes.db_dialects import SUPPORTED_DATABASES, is_driver_available
-from ws_admin.icons import db_engine_icon, registrar_icon, tech_icon, ui_icon
+from ws_admin.icons import db_engine_icon, tech_icon, ui_icon
 
 
 def _render_public_html_showcase_html() -> str:
     cfg = get_public_html_settings()
-    if not cfg.get("show_on_homepage", True):
+    if not cfg.get("show_on_homepage", False):
         return ""
     projects = list_public_html_projects()
     if not projects:
@@ -77,7 +77,7 @@ def _render_public_html_showcase_html() -> str:
           </div>
         </article>
         """
-    markup = f"""
+    return f"""
     <section class="ws-fw-section alignwide" style="padding-top:2.5rem;">
       <div class="ws-fw-sec-head">
         <div>
@@ -92,14 +92,12 @@ def _render_public_html_showcase_html() -> str:
       </div>
     </section>
     """
-    return markup
 
 
 def render_framework_landing_showcase(theme_slug: str, site_ctx: dict[str, Any]) -> str:
     """
-    Render a compact, fresh, and interactive Framework Landing Page for Workshop.
-    Features a compact Hero + Interactive Code Deck, an animated 5-Slide Framework Facilities
-    Slideshow with brand/UI SVG icons, and a filterable 8-Pillar Capabilities Grid.
+    Render a high-impact, interactive Framework Landing Page for Workshop.
+    Exposes all 8 subsystems (CMS, FSE, 6-Engine SQL, App Studio, BaaS, public_html, OS Builder, WAF Shield).
     """
     try:
         db = get_database_stats()
@@ -126,97 +124,55 @@ def render_framework_landing_showcase(theme_slug: str, site_ctx: dict[str, Any])
     except Exception:
         pub_proj = []
 
-    drv_count = len(SUPPORTED_DATABASES)
+    ready_drv = [k for k in SUPPORTED_DATABASES if is_driver_available(k)]
+    drv_count = len(ready_drv) or 6
+    asset_base = f"/ws-content/themes/{esc_attr(theme_slug)}/assets"
 
-    # Crisp SVG icons for Hero, Slideshow, and Bento Pillars
-    ic_check = ui_icon("check", 15, "#b45309")
-    ic_post = ui_icon("post", 18, "#b45309")
-    ic_palette = ui_icon("palette", 18, "#b45309")
-    ic_db = ui_icon("database", 18, "#b45309")
-    ic_studio = ui_icon("studio", 18, "#b45309")
-    ic_layers = ui_icon("layers", 18, "#b45309")
-    ic_folder = ui_icon("folder-open", 18, "#b45309")
-    ic_box = ui_icon("box", 18, "#b45309")
-    ic_shield = ui_icon("shield", 18, "#b45309")
-    ic_activity = ui_icon("activity", 15, "#b45309")
-    ic_server = ui_icon("server", 15, "#b45309")
-    ic_code = ui_icon("code", 15, "#b45309")
-    ic_key = ui_icon("key", 15, "#b45309")
-    ic_globe = ui_icon("globe", 15, "#b45309")
-    ic_download = ui_icon("download", 15, "currentColor")
-
-    # Tech stack brand icons for Slideshow visuals
-    t_laravel = tech_icon("laravel", 28)
-    t_react = tech_icon("react", 28)
-    t_node = tech_icon("nodejs", 28)
-    t_python = tech_icon("python", 28)
-    t_android = tech_icon("android-pwa", 28)
-    t_php = tech_icon("php", 28)
-    t_ts = tech_icon("typescript", 28)
-    t_go = tech_icon("go", 28)
-    t_rust = tech_icon("rust", 28)
-
-    # Database brand icons
-    d_sqlite = db_engine_icon("sqlite", 30)
-    d_mysql = db_engine_icon("mysql", 30)
-    d_maria = db_engine_icon("mariadb", 30)
-    d_pg = db_engine_icon("postgresql", 30)
-    d_mssql = db_engine_icon("mssql", 30)
-    d_oracle = db_engine_icon("oracle", 30)
-
-    # DNS Registrar icons
-    r_cf = registrar_icon("cloudflare", 18)
-    r_nc = registrar_icon("namecheap", 18)
-    r_gd = registrar_icon("godaddy", 18)
-    r_aws = registrar_icon("aws", 18)
-
-    markup = f"""
-    <!-- 1. Compact Hero & Interactive Developer Deck -->
-    <section id="ws-hero" class="ws-fw-hero alignwide">
+    return f"""
+    <!-- Workshop Full-Stack Python Framework Landing Hero -->
+    <section class="ws-fw-hero alignwide">
       <div class="ws-fw-hero-grid">
         <div class="ws-fw-hero-left">
-          <p class="ws-fw-kicker">High-Speed Python Core · Web Applications, SaaS &amp; Full-Stack · v{esc_html(ws_config.WS_VERSION)}</p>
-
-          <h1 class="ws-fw-headline">High-Speed Framework for Web Applications, SaaS &amp; Modern Software.</h1>
-
-          <p class="ws-fw-lead">
-            Built for rapid software development — power scalable web applications, multi-tenant SaaS products, enterprise portals &amp; REST APIs, desktop &amp; Android apps, and isolated <code>public_html</code> hosting on 6 SQL engines.
-          </p>
-
-          <div class="ws-fw-scope-strip" aria-label="Supported Software Types">
-            <span>{ic_globe} Web Applications</span>
-            <span>{ic_layers} SaaS Platforms</span>
-            <span>{ic_code} REST &amp; BaaS APIs</span>
-            <span>{ic_box} Desktop &amp; Android</span>
+          <div class="ws-fw-badge-pill">
+            <span class="ws-fw-badge-dot"></span>
+            <span>Workshop v{esc_html(ws_config.WS_VERSION)} · Open-Source Python Web Framework</span>
           </div>
 
+          <h1 class="ws-fw-headline">The Python Web Framework with Native WordPress Parity.</h1>
+
+          <p class="ws-fw-lead">
+            Workshop bridges the developer and publisher divide: author with Gutenberg Full Site Editing or Classic PHP templates,
+            run polyglot runtimes in cPanel <code>public_html</code>, mount Laravel &amp; React portals in App Studio,
+            and query 6 SQL databases with 100% schema parity.
+          </p>
+
           <div class="ws-fw-hero-actions">
-            <a href="/ws-admin/" class="ws-fw-btn-primary">Launch Control Panel →</a>
-            <a href="https://github.com/biswakosh/Workshop" target="_blank" rel="noopener noreferrer" class="ws-fw-btn-outline" style="gap:7px;">{ic_download} Download on GitHub</a>
-            <a href="#framework-slideshow" class="ws-fw-btn-outline">Interactive Slideshow</a>
+            <a href="/ws-admin/" class="ws-fw-btn-primary">Launch Admin Control Panel →</a>
+            <a href="#framework-pillars" class="ws-fw-btn-outline">Explore 8 Subsystems</a>
+            <a href="/ws-json/ws/v2/" target="_blank" class="ws-fw-btn-outline">REST API v2 ↗</a>
           </div>
 
           <div class="ws-fw-metric-bar tabular-nums">
             <div class="ws-fw-metric-cell">
-              <div class="ws-fw-metric-top">{ic_activity}<strong>Sub-1ms</strong></div>
-              <span>Rocket Micro-Cache</span>
+              <strong>6</strong>
+              <span>SQL Engines</span>
             </div>
             <div class="ws-fw-metric-cell">
-              <div class="ws-fw-metric-top">{ic_db}<strong>{drv_count} Engines</strong></div>
-              <span>SQLite to Oracle</span>
+              <strong>FSE + PHP</strong>
+              <span>Dual Theme Engine</span>
             </div>
             <div class="ws-fw-metric-cell">
-              <div class="ws-fw-metric-top">{ic_globe}<strong>Web + SaaS</strong></div>
-              <span>Apps &amp; BaaS APIs</span>
+              <strong>Polyglot</strong>
+              <span>public_html Hosting</span>
             </div>
             <div class="ws-fw-metric-cell">
-              <div class="ws-fw-metric-top">{ic_folder}<strong>Polyglot</strong></div>
-              <span>Apps &amp; cPanel Host</span>
+              <strong>WAF Shield</strong>
+              <span>Real-Time Security</span>
             </div>
           </div>
         </div>
 
-        <!-- Interactive Developer Command Deck -->
+        <!-- Interactive Terminal Sandbox -->
         <div class="ws-fw-hero-right">
           <div class="ws-fw-terminal" id="wsFwTerminal">
             <div class="ws-fw-term-bar">
@@ -230,21 +186,24 @@ def render_framework_landing_showcase(theme_slug: str, site_ctx: dict[str, Any])
             </div>
 
             <div class="ws-fw-term-tabs" role="tablist" aria-label="Terminal Code Switcher">
-              <button type="button" class="ws-fw-ttab is-active" data-term="cli">CLI Start</button>
-              <button type="button" class="ws-fw-ttab" data-term="fse">FSE Theme</button>
+              <button type="button" class="ws-fw-ttab is-active" data-term="cli">CLI Commands</button>
+              <button type="button" class="ws-fw-ttab" data-term="fse">FSE theme.json</button>
               <button type="button" class="ws-fw-ttab" data-term="classic">Classic PHP</button>
-              <button type="button" class="ws-fw-ttab" data-term="baas">BaaS API</button>
-              <button type="button" class="ws-fw-ttab" data-term="proxy">Hosting Proxy</button>
+              <button type="button" class="ws-fw-ttab" data-term="baas">BaaS REST API</button>
+              <button type="button" class="ws-fw-ttab" data-term="proxy">public_html Proxy</button>
             </div>
 
             <div class="ws-fw-term-body">
-              <pre class="ws-fw-term-code is-active" data-term-content="cli"><code><span class="c-comment"># 1. Start the high-speed Workshop server on port 3000</span>
+              <pre class="ws-fw-term-code is-active" data-term-content="cli"><code><span class="c-comment"># 1. Start the Workshop server on port 3000</span>
 <span class="c-cmd">python3 manage.py runserver 0.0.0.0:3000</span>
 
-<span class="c-comment"># 2. Migrate 12 WordPress-parity + Studio SQL tables</span>
-<span class="c-cmd">python3 manage.py migrate</span>
+<span class="c-comment"># 2. Verify &amp; sync 12 WordPress core + enterprise tables</span>
+<span class="c-cmd">python3 manage.py initdb</span>
 
-<span class="c-comment"># 3. Publish live HTTPS worldwide via Cloudflare Tunnel</span>
+<span class="c-comment"># 3. Create administrator credentials via terminal</span>
+<span class="c-cmd">python3 manage.py createsuperuser</span>
+
+<span class="c-comment"># 4. Publish live HTTPS tunnel over Wi-Fi worldwide</span>
 <span class="c-cmd">python3 Tunnel/tunnel_manager.py --provider cloudflare</span></code></pre>
 
               <pre class="ws-fw-term-code" data-term-content="fse"><code><span class="c-comment">/* ws-content/themes/workshop-studio/theme.json */</span>
@@ -254,14 +213,14 @@ def render_framework_landing_showcase(theme_slug: str, site_ctx: dict[str, Any])
   <span class="c-key">"settings"</span>: &#123;
     <span class="c-key">"color"</span>: &#123;
       <span class="c-key">"palette"</span>: [
-        &#123; <span class="c-key">"slug"</span>: <span class="c-str">"accent-1"</span>, <span class="c-key">"color"</span>: <span class="c-str">"#B45309"</span> &#125;,
-        &#123; <span class="c-key">"slug"</span>: <span class="c-str">"contrast"</span>, <span class="c-key">"color"</span>: <span class="c-str">"#0F172A"</span> &#125;
+        &#123; <span class="c-key">"slug"</span>: <span class="c-str">"accent"</span>, <span class="c-key">"color"</span>: <span class="c-str">"#b45309"</span> &#125;,
+        &#123; <span class="c-key">"slug"</span>: <span class="c-str">"surface"</span>, <span class="c-key">"color"</span>: <span class="c-str">"#f8fafc"</span> &#125;
       ]
     &#125;
   &#125;
 &#125;</code></pre>
 
-              <pre class="ws-fw-term-code" data-term-content="classic"><code><span class="c-comment">&lt;?php /* Classic PHP Theme Bridge in Python */ ?&gt;</span>
+              <pre class="ws-fw-term-code" data-term-content="classic"><code><span class="c-comment">&lt;?php /* ws-content/themes/workshop-classic/index.php */ ?&gt;</span>
 <span class="c-fn">&lt;?php get_header(); ?&gt;</span>
 &lt;main class="content"&gt;
   <span class="c-fn">&lt;?php while ( have_posts() ) : the_post(); ?&gt;</span>
@@ -269,21 +228,22 @@ def render_framework_landing_showcase(theme_slug: str, site_ctx: dict[str, Any])
     &lt;div class="entry"&gt;<span class="c-fn">&lt;?php the_content(); ?&gt;</span>&lt;/div&gt;
   <span class="c-fn">&lt;?php endwhile; ?&gt;</span>
 &lt;/main&gt;
-<span class="c-fn">&lt;?php get_footer(); ?&gt;</span></code></pre>
+<span class="c-fn">&lt;?php get_sidebar(); ?&gt;</span> <span class="c-fn">&lt;?php get_footer(); ?&gt;</span></code></pre>
 
-              <pre class="ws-fw-term-code" data-term-content="baas"><code><span class="c-comment"># Query dynamic Headless BaaS collection endpoints</span>
+              <pre class="ws-fw-term-code" data-term-content="baas"><code><span class="c-comment"># Query auto-generated BaaS REST collection in Python</span>
 <span class="c-cmd">curl -X GET "http://localhost:3000/ws-json/app/v1/customers" \</span>
-  -H <span class="c-str">"Authorization: Bearer ws_live_token"</span>
+  -H <span class="c-str">"Authorization: Bearer ws_live_token"</span> \
+  -H <span class="c-str">"Accept: application/json"</span>
 
-<span class="c-comment"># WordPress REST API v2 native compatibility</span>
+<span class="c-comment"># Native WordPress REST API v2 parity</span>
 <span class="c-cmd">curl -X GET "http://localhost:3000/ws-json/ws/v2/posts"</span></code></pre>
 
-              <pre class="ws-fw-term-code" data-term-content="proxy"><code><span class="c-comment"># public_html/.htaccess isolated folder routing</span>
+              <pre class="ws-fw-term-code" data-term-content="proxy"><code><span class="c-comment"># public_html/.htaccess routing to background process</span>
 RewriteEngine On
 RewriteCond %&#123;REQUEST_FILENAME&#125; !-f
 RewriteRule ^api/(.*)$ http://127.0.0.1:8080/$1 [P,L]
 
-<span class="c-comment"># Polyglot Daemons: PHP, Python, Node, Go, Rust, Ruby</span>
+<span class="c-comment"># Background daemons: PHP, Python WSGI, Node, Go, Rust</span>
 <span class="c-cmd">python3 -m gunicorn app:app --bind 127.0.0.1:8080</span></code></pre>
             </div>
           </div>
@@ -291,283 +251,20 @@ RewriteRule ^api/(.*)$ http://127.0.0.1:8080/$1 [P,L]
       </div>
     </section>
 
-    <!-- 2. Interactive Framework Facilities Slideshow (Compact Animated Carousel) -->
-    <section id="framework-slideshow" class="ws-fw-section alignwide">
-      <div class="ws-fw-sec-head" style="margin-bottom:1.25rem;">
-        <div>
-          <p class="ws-fw-kicker">Interactive Platform Tour</p>
-          <h2 class="ws-fw-sec-title">Complete Framework Facilities at a Glance</h2>
-          <p class="ws-fw-sec-sub">Switch through all five core engines powering Workshop CMS, App Studio, and Polyglot Hosting.</p>
-        </div>
-        <div class="ws-slide-controls">
-          <button type="button" class="ws-slide-nav-btn" id="wsSlidePrev" aria-label="Previous slide">← Prev</button>
-          <button type="button" class="ws-slide-nav-btn" id="wsSlideToggle" aria-label="Pause or resume slideshow">Pause</button>
-          <button type="button" class="ws-slide-nav-btn" id="wsSlideNext" aria-label="Next slide">Next →</button>
-        </div>
-      </div>
-
-      <div class="ws-slider-shell" id="wsFwSlider">
-        <!-- Slide Tab Selectors -->
-        <div class="ws-slider-tabs" role="tablist" aria-label="Framework Facility Slides">
-          <button type="button" class="ws-stab is-active" data-slide="0">
-            {ic_palette}<span>01. CMS &amp; Themes</span>
-          </button>
-          <button type="button" class="ws-stab" data-slide="1">
-            {ic_studio}<span>02. SaaS &amp; App Studio</span>
-          </button>
-          <button type="button" class="ws-stab" data-slide="2">
-            {ic_folder}<span>03. public_html Hosting</span>
-          </button>
-          <button type="button" class="ws-stab" data-slide="3">
-            {ic_db}<span>04. 6-Engine SQL</span>
-          </button>
-          <button type="button" class="ws-stab" data-slide="4">
-            {ic_shield}<span>05. Web APIs, BaaS &amp; Speed</span>
-          </button>
-        </div>
-
-        <!-- Animated Progress Indicator -->
-        <div class="ws-slider-progress" aria-hidden="true">
-          <div class="ws-slider-progress-bar" id="wsSlideProgressBar"></div>
-        </div>
-
-        <!-- Slides Stage -->
-        <div class="ws-slider-stage">
-          <!-- Slide 1: CMS & Dual Themes -->
-          <div class="ws-slide is-active" data-slide-panel="0">
-            <div class="ws-slide-info">
-              <div class="ws-slide-meta">{ic_post}<span>Editorial Publishing · 100% WordPress Parity</span></div>
-              <h3>WordPress-Compatible Core &amp; Dual Theme Engine</h3>
-              <p>Publish articles, pages, taxonomies, and media with native Gutenberg Block Themes (<code>theme.json</code>) or Classic PHP templates rendered seamlessly inside Python.</p>
-              <ul class="ws-slide-list">
-                <li>{ic_check}<span>12-table WordPress schema with revisions, menus, and widgets</span></li>
-                <li>{ic_check}<span>Python action/filter hooks (<code>add_action</code>, shortcodes, plugins)</span></li>
-                <li>{ic_check}<span>One-click WXR XML import/export, RSS feeds, and XML sitemaps</span></li>
-                <li>{ic_check}<span>Visual Full Site Editor (FSE) and live Theme Customizer</span></li>
-              </ul>
-              <div class="ws-slide-actions">
-                <a href="/ws-admin/site-editor" class="ws-fw-btn-primary ws-fw-btn-sm">Open Site Editor →</a>
-                <a href="/ws-admin/edit" class="ws-fw-btn-outline ws-fw-btn-sm">Manage Content</a>
-                <a href="https://github.com/biswakosh/Workshop" target="_blank" rel="noopener noreferrer" class="ws-fw-btn-outline ws-fw-btn-sm" style="gap:6px;">{ic_download} Download on GitHub</a>
-              </div>
-            </div>
-            <div class="ws-slide-visual">
-              <div class="ws-arch-card">
-                <div class="ws-arch-head">
-                  <span>Dual Theme &amp; Hook Runtime</span>
-                  <span class="ws-arch-stat tabular-nums">{par['parity_percent']}% Schema Match</span>
-                </div>
-                <div class="ws-arch-grid-2">
-                  <div class="ws-arch-tile">
-                    <div class="ws-arch-tile-ic">{ic_palette}</div>
-                    <strong>FSE Block Engine</strong>
-                    <span>theme.json v3 + HTML Templates</span>
-                  </div>
-                  <div class="ws-arch-tile">
-                    <div class="ws-arch-tile-ic">{t_php}</div>
-                    <strong>Classic PHP Bridge</strong>
-                    <span>the_title(), have_posts(), loops</span>
-                  </div>
-                  <div class="ws-arch-tile">
-                    <div class="ws-arch-tile-ic">{ic_layers}</div>
-                    <strong>Plugin Hooks</strong>
-                    <span>Actions, Filters &amp; Shortcodes</span>
-                  </div>
-                  <div class="ws-arch-tile">
-                    <div class="ws-arch-tile-ic">{ic_post}</div>
-                    <strong>Editorial Workflow</strong>
-                    <span>Posts, Media Library &amp; WXR</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Slide 2: Multi-Framework App Studio -->
-          <div class="ws-slide" data-slide-panel="1">
-            <div class="ws-slide-info">
-              <div class="ws-slide-meta">{ic_studio}<span>SaaS &amp; Multi-Stack Software · Subdomains &amp; OS Builds</span></div>
-              <h3>SaaS App Studio, Custom Domains &amp; OS Builders</h3>
-              <p>Develop, launch, and scale SaaS products, Laravel, React + Vite, Node.js, Python, and Android PWA software on custom subdomains, <code>/apps/&lt;slug&gt;/</code> routes, or your root domain.</p>
-              <ul class="ws-slide-list">
-                <li>{ic_check}<span>Multi-tenant SaaS templates, <code>.env</code> secrets &amp; instant folder mounts</span></li>
-                <li>{ic_check}<span>Subdomain routing with Cloudflare, Namecheap &amp; AWS DNS sync</span></li>
-                <li>{ic_check}<span>Ready-to-run web portals, CRM, analytics &amp; mobile PWA starters</span></li>
-                <li>{ic_check}<span>Package desktop &amp; mobile builds for Windows, macOS, Linux &amp; Android</span></li>
-              </ul>
-              <div class="ws-slide-actions">
-                <a href="/ws-admin/app-studio" class="ws-fw-btn-primary ws-fw-btn-sm">Launch App Studio →</a>
-                <a href="/ws-admin/app-builder" class="ws-fw-btn-outline ws-fw-btn-sm">OS App Builder</a>
-              </div>
-            </div>
-            <div class="ws-slide-visual">
-              <div class="ws-arch-card">
-                <div class="ws-arch-head">
-                  <span>Supported App Runtimes &amp; Registrars</span>
-                  <span class="ws-arch-stat tabular-nums">{len(apps)} Active Apps</span>
-                </div>
-                <div class="ws-stack-row">
-                  <div class="ws-stack-item">{t_laravel}<span>Laravel</span></div>
-                  <div class="ws-stack-item">{t_react}<span>React</span></div>
-                  <div class="ws-stack-item">{t_node}<span>Node.js</span></div>
-                  <div class="ws-stack-item">{t_python}<span>Python</span></div>
-                  <div class="ws-stack-item">{t_android}<span>Android</span></div>
-                </div>
-                <div class="ws-arch-divider"></div>
-                <div class="ws-arch-subrow">
-                  <span class="ws-arch-sublabel">One-Click DNS &amp; Subdomain Sync:</span>
-                  <div class="ws-reg-row">
-                    <span>{r_cf} Cloudflare</span>
-                    <span>{r_nc} Namecheap</span>
-                    <span>{r_gd} GoDaddy</span>
-                    <span>{r_aws} Route53</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Slide 3: public_html cPanel Hosting -->
-          <div class="ws-slide" data-slide-panel="2">
-            <div class="ws-slide-info">
-              <div class="ws-slide-meta">{ic_folder}<span>Isolated Multi-Folder Hosting · cPanel Style</span></div>
-              <h3>public_html File Manager &amp; Polyglot Runtime</h3>
-              <p>Host unlimited independent web projects inside isolated folders under <code>public_html/</code> with live file editing, ZIP deploy, virtual hosts, and background daemons.</p>
-              <ul class="ws-slide-list">
-                <li>{ic_check}<span>Browser File Manager with syntax code editor, upload, ZIP &amp; chmod</span></li>
-                <li>{ic_check}<span>Run backend services in PHP, Python, Node.js, TypeScript, Go &amp; Ruby</span></li>
-                <li>{ic_check}<span>Per-folder custom document roots, SPA fallbacks &amp; <code>.htaccess</code> rules</span></li>
-                <li>{ic_check}<span>Ready-to-inspect live multi-stack test suite inside <code>public_html</code></span></li>
-              </ul>
-              <div class="ws-slide-actions">
-                <a href="/ws-admin/public-html" class="ws-fw-btn-primary ws-fw-btn-sm">Open File Manager →</a>
-                <a href="/ws-admin/public-html?tab=runtime" class="ws-fw-btn-outline ws-fw-btn-sm">Polyglot Runtime</a>
-              </div>
-            </div>
-            <div class="ws-slide-visual">
-              <div class="ws-arch-card">
-                <div class="ws-arch-head">
-                  <span>Polyglot Execution &amp; Folder Isolation</span>
-                  <span class="ws-arch-stat tabular-nums">{len(pub_proj)} Hosted Folders</span>
-                </div>
-                <div class="ws-stack-row">
-                  <div class="ws-stack-item">{t_php}<span>PHP 8</span></div>
-                  <div class="ws-stack-item">{t_python}<span>Python</span></div>
-                  <div class="ws-stack-item">{t_ts}<span>TypeScript</span></div>
-                  <div class="ws-stack-item">{t_go}<span>Go</span></div>
-                  <div class="ws-stack-item">{t_rust}<span>Rust</span></div>
-                </div>
-                <div class="ws-arch-divider"></div>
-                <div class="ws-folder-preview">
-                  <div class="ws-fp-line">{ic_folder}<code>public_html/</code><span>Multi-tenant web root</span></div>
-                  <div class="ws-fp-line ws-fp-indent">{ic_code}<code>demo-live-suite/</code><span>Live runtime verification</span></div>
-                  <div class="ws-fp-line ws-fp-indent">{ic_server}<code>.htaccess</code><span>Apache-compatible rewrites</span></div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Slide 4: 6-Engine SQL & Project Databases -->
-          <div class="ws-slide" data-slide-panel="3">
-            <div class="ws-slide-info">
-              <div class="ws-slide-meta">{ic_db}<span>Multi-Dialect Data Layer · Zero-Config Project DBs</span></div>
-              <h3>6 SQL Engines &amp; Auto-Provisioned Project Databases</h3>
-              <p>Run Workshop Core on WAL-tuned SQLite or connect external MySQL, MariaDB, PostgreSQL, SQL Server, and Oracle servers — with isolated databases auto-created per project.</p>
-              <ul class="ws-slide-list">
-                <li>{ic_check}<span>Automatic SQLite DB provisioning + <code>DATABASE_URL</code> for every project</span></li>
-                <li>{ic_check}<span>Interactive SQL Studio with table designer, inline row editor &amp; query console</span></li>
-                <li>{ic_check}<span>WAL mode, 64MB memory page cache &amp; performance indexes pre-tuned</span></li>
-                <li>{ic_check}<span>One-click <code>.sql</code> dump export/import with automatic prefix remapping</span></li>
-              </ul>
-              <div class="ws-slide-actions">
-                <a href="/ws-admin/database?tab=projects" class="ws-fw-btn-primary ws-fw-btn-sm">Open Project SQL Studio →</a>
-                <a href="/ws-admin/database" class="ws-fw-btn-outline ws-fw-btn-sm">Core DB Manager</a>
-              </div>
-            </div>
-            <div class="ws-slide-visual">
-              <div class="ws-arch-card">
-                <div class="ws-arch-head">
-                  <span>Supported SQL Database Engines</span>
-                  <span class="ws-arch-stat tabular-nums">Active: {esc_html(db['engine'].upper())}</span>
-                </div>
-                <div class="ws-db-grid">
-                  <div class="ws-db-tile">{d_sqlite}<div><strong>SQLite</strong><span>WAL + 64MB Cache</span></div></div>
-                  <div class="ws-db-tile">{d_mysql}<div><strong>MySQL</strong><span>InnoDB Dialect</span></div></div>
-                  <div class="ws-db-tile">{d_maria}<div><strong>MariaDB</strong><span>Native Connector</span></div></div>
-                  <div class="ws-db-tile">{d_pg}<div><strong>PostgreSQL</strong><span>Enterprise SQL</span></div></div>
-                  <div class="ws-db-tile">{d_mssql}<div><strong>SQL Server</strong><span>TDS / ODBC</span></div></div>
-                  <div class="ws-db-tile">{d_oracle}<div><strong>Oracle DB</strong><span>Enterprise Driver</span></div></div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Slide 5: BaaS API, Security Shield & Rocket Engine -->
-          <div class="ws-slide" data-slide-panel="4">
-            <div class="ws-slide-info">
-              <div class="ws-slide-meta">{ic_shield}<span>Web Applications · Headless BaaS · Rocket Engine</span></div>
-              <h3>Web Applications, BaaS APIs &amp; Sub-1ms Speed</h3>
-              <p>Power high-speed web applications, custom BaaS data models, and multi-tenant SaaS backends protected by real-time WAF rules, OTA updates, and Rocket micro-caching.</p>
-              <ul class="ws-slide-list">
-                <li>{ic_check}<span>Instant CRUD endpoints for web apps &amp; SaaS (<code>/ws-json/app/v1/*</code>)</span></li>
-                <li>{ic_check}<span>Real-time SQLi, XSS &amp; traversal WAF protection + 5-tier RBAC</span></li>
-                <li>{ic_check}<span>Dynamic GZIP compression, ETag 304 &amp; Sub-1ms In-Memory Cache</span></li>
-                <li>{ic_check}<span>Built-in GitHub OTA Update Center inside Admin Settings</span></li>
-              </ul>
-              <div class="ws-slide-actions">
-                <a href="/ws-admin/baas-models" class="ws-fw-btn-primary ws-fw-btn-sm">Open BaaS Studio →</a>
-                <a href="/ws-admin/security" class="ws-fw-btn-outline ws-fw-btn-sm">WAF &amp; Security</a>
-              </div>
-            </div>
-            <div class="ws-slide-visual">
-              <div class="ws-arch-card">
-                <div class="ws-arch-head">
-                  <span>API, Security &amp; Rocket Performance Stack</span>
-                  <span class="ws-arch-stat tabular-nums">{len(cols)} BaaS Models</span>
-                </div>
-                <div class="ws-arch-grid-2">
-                  <div class="ws-arch-tile">
-                    <div class="ws-arch-tile-ic">{ic_activity}</div>
-                    <strong>Rocket Micro-Cache</strong>
-                    <span>Sub-1ms guest delivery + GZIP</span>
-                  </div>
-                  <div class="ws-arch-tile">
-                    <div class="ws-arch-tile-ic">{ic_key}</div>
-                    <strong>Scoped API Keys</strong>
-                    <span>Bearer tokens &amp; BaaS CRUD</span>
-                  </div>
-                  <div class="ws-arch-tile">
-                    <div class="ws-arch-tile-ic">{ic_shield}</div>
-                    <strong>WAF Shield</strong>
-                    <span>SQLi, XSS &amp; IP defense rules</span>
-                  </div>
-                  <div class="ws-arch-tile">
-                    <div class="ws-arch-tile-ic">{ic_server}</div>
-                    <strong>Cloudflare Tunnel</strong>
-                    <span>Instant public HTTPS edge</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 3. Compact 8-Capability Platform Matrix -->
-    <section id="framework-pillars" class="ws-fw-section alignwide" style="border-bottom:none;padding-bottom:2rem;">
+    <!-- Platform Subsystems Bento Grid -->
+    <section id="framework-pillars" class="ws-fw-section alignwide">
       <div class="ws-fw-sec-head">
         <div>
-          <p class="ws-fw-kicker">Architecture Matrix</p>
-          <h2 class="ws-fw-sec-title">Engineered for Web Applications, SaaS &amp; Modern Software</h2>
-          <p class="ws-fw-sec-sub">Eight modular subsystems powering fast web applications, SaaS platforms, enterprise APIs, and publishing.</p>
+          <p class="ws-fw-kicker">Platform Architecture</p>
+          <h2 class="ws-fw-sec-title">Eight Native Subsystems Built Into Workshop</h2>
+          <p class="ws-fw-sec-sub">A unified full-stack environment where every layer connects seamlessly.</p>
         </div>
         <div class="ws-fw-filter-bar" role="tablist" aria-label="Filter Platform Pillars">
-          <button type="button" class="ws-fw-filter-btn is-active" data-fw-filter="all">All (8)</button>
+          <button type="button" class="ws-fw-filter-btn is-active" data-fw-filter="all">All Pillars (8)</button>
           <button type="button" class="ws-fw-filter-btn" data-fw-filter="cms">CMS &amp; Design</button>
           <button type="button" class="ws-fw-filter-btn" data-fw-filter="studio">Studio &amp; BaaS</button>
           <button type="button" class="ws-fw-filter-btn" data-fw-filter="data">6 SQL Engines</button>
-          <button type="button" class="ws-fw-filter-btn" data-fw-filter="host">Hosting</button>
+          <button type="button" class="ws-fw-filter-btn" data-fw-filter="host">public_html Hosting</button>
           <button type="button" class="ws-fw-filter-btn" data-fw-filter="ops">Security &amp; OS</button>
         </div>
       </div>
@@ -575,14 +272,11 @@ RewriteRule ^api/(.*)$ http://127.0.0.1:8080/$1 [P,L]
       <div class="ws-fw-bento-grid" id="wsFwBentoGrid">
         <article class="ws-fw-bento-card" data-fw-cat="cms">
           <div class="ws-fw-card-top">
-            <div class="ws-fw-card-id">
-              <span class="ws-fw-icon-box">{ic_post}</span>
-              <span class="ws-fw-num tabular-nums">01</span>
-            </div>
+            <span class="ws-fw-num tabular-nums">01</span>
             <span class="ws-fw-tag">Publishing Core</span>
           </div>
-          <h3>Editorial CMS &amp; WXR</h3>
-          <p>Author with block and HTML workflows, categories, tags, post revisions, and WordPress WXR XML import/export.</p>
+          <h3>Editorial CMS, Gutenberg &amp; WXR</h3>
+          <p>Author with block and HTML workflows, edit URL slugs, organize categories and tags, compare and restore automatic post revisions, and import/export standard WordPress WXR XML archives.</p>
           <div class="ws-fw-card-foot">
             <code>/ws-admin/edit</code>
             <a href="/ws-admin/post-new">Write Post →</a>
@@ -591,14 +285,11 @@ RewriteRule ^api/(.*)$ http://127.0.0.1:8080/$1 [P,L]
 
         <article class="ws-fw-bento-card" data-fw-cat="cms">
           <div class="ws-fw-card-top">
-            <div class="ws-fw-card-id">
-              <span class="ws-fw-icon-box">{ic_palette}</span>
-              <span class="ws-fw-num tabular-nums">02</span>
-            </div>
+            <span class="ws-fw-num tabular-nums">02</span>
             <span class="ws-fw-tag">Design &amp; Bridge</span>
           </div>
-          <h3>Dual Themes &amp; Hooks</h3>
-          <p>Render FSE Block Themes (<code>theme.json</code>) and Classic PHP themes natively with WordPress actions, filters &amp; shortcodes.</p>
+          <h3>Dual Theme Engine, FSE &amp; Hooks</h3>
+          <p>Render Gutenberg Block Themes (<code>theme.json</code>, style variations) and Classic PHP Themes side-by-side in Python, paired with WordPress hooks (<code>add_action</code>, <code>add_filter</code>, shortcodes).</p>
           <div class="ws-fw-card-foot">
             <code>theme.json + PHP</code>
             <a href="/ws-admin/site-editor">Site Editor →</a>
@@ -607,14 +298,11 @@ RewriteRule ^api/(.*)$ http://127.0.0.1:8080/$1 [P,L]
 
         <article class="ws-fw-bento-card" data-fw-cat="data">
           <div class="ws-fw-card-top">
-            <div class="ws-fw-card-id">
-              <span class="ws-fw-icon-box">{ic_db}</span>
-              <span class="ws-fw-num tabular-nums">03</span>
-            </div>
+            <span class="ws-fw-num tabular-nums">03</span>
             <span class="ws-fw-tag">Data Layer</span>
           </div>
-          <h3>6-Engine SQL Studio</h3>
-          <p>Switch across SQLite WAL, MySQL, MariaDB, PostgreSQL, MSSQL &amp; Oracle with auto-provisioned project DBs.</p>
+          <h3>6-Engine SQL Database Studio</h3>
+          <p>Switch seamlessly between SQLite WAL, MySQL, MariaDB, PostgreSQL, SQL Server, and Oracle with 12-table WordPress schema parity, visual row editor, interactive SQL Console, and Dump/Restore.</p>
           <div class="ws-fw-card-foot">
             <code>{esc_html(db['engine'].upper())} · {par['parity_percent']}% Parity</code>
             <a href="/ws-admin/database">SQL Studio →</a>
@@ -623,14 +311,11 @@ RewriteRule ^api/(.*)$ http://127.0.0.1:8080/$1 [P,L]
 
         <article class="ws-fw-bento-card" data-fw-cat="studio">
           <div class="ws-fw-card-top">
-            <div class="ws-fw-card-id">
-              <span class="ws-fw-icon-box">{ic_studio}</span>
-              <span class="ws-fw-num tabular-nums">04</span>
-            </div>
+            <span class="ws-fw-num tabular-nums">04</span>
             <span class="ws-fw-tag">App Runtime</span>
           </div>
-          <h3>App Studio &amp; DNS</h3>
-          <p>Deploy Laravel, React, Node.js, Python &amp; Android PWA apps to subdomains or root domain with registrar DNS guides.</p>
+          <h3>App Studio &amp; Registrar DNS</h3>
+          <p>Mount and run Laravel MVC, React Vite, Node Express, Python Flask/Django, or Android PWA apps on <code>/apps/&lt;slug&gt;/</code> or your homepage, paired with per-app <code>.env</code> secrets and Cloudflare/Namecheap routing.</p>
           <div class="ws-fw-card-foot">
             <code>{len(apps)} Mounted Apps</code>
             <a href="/ws-admin/app-studio">Open Studio →</a>
@@ -639,14 +324,11 @@ RewriteRule ^api/(.*)$ http://127.0.0.1:8080/$1 [P,L]
 
         <article class="ws-fw-bento-card" data-fw-cat="studio">
           <div class="ws-fw-card-top">
-            <div class="ws-fw-card-id">
-              <span class="ws-fw-icon-box">{ic_layers}</span>
-              <span class="ws-fw-num tabular-nums">05</span>
-            </div>
+            <span class="ws-fw-num tabular-nums">05</span>
             <span class="ws-fw-tag">Headless API</span>
           </div>
-          <h3>BaaS Models &amp; REST</h3>
-          <p>Define custom collections with auto-generated CRUD endpoints (<code>/ws-json/app/v1/*</code>), API keys &amp; webhooks.</p>
+          <h3>BaaS Data Models, REST &amp; Webhooks</h3>
+          <p>Define dynamic typed data models with auto-generated CRUD REST endpoints (<code>/ws-json/app/v1/*</code>), full WordPress REST API v2 parity, scoped API bearer keys, and outbound HTTP webhooks.</p>
           <div class="ws-fw-card-foot">
             <code>{len(cols)} BaaS Models</code>
             <a href="/ws-admin/baas-models">Data Models →</a>
@@ -655,14 +337,11 @@ RewriteRule ^api/(.*)$ http://127.0.0.1:8080/$1 [P,L]
 
         <article class="ws-fw-bento-card" data-fw-cat="host">
           <div class="ws-fw-card-top">
-            <div class="ws-fw-card-id">
-              <span class="ws-fw-icon-box">{ic_folder}</span>
-              <span class="ws-fw-num tabular-nums">06</span>
-            </div>
-            <span class="ws-fw-tag">cPanel Hosting</span>
+            <span class="ws-fw-num tabular-nums">06</span>
+            <span class="ws-fw-tag">Polyglot Hosting</span>
           </div>
-          <h3>public_html &amp; Daemons</h3>
-          <p>Folder-isolated hosting with live File Manager, code editor, ZIP archiving, custom domain roots &amp; polyglot runtimes.</p>
+          <h3>public_html cPanel &amp; Supervisor</h3>
+          <p>Folder-isolated hosting with inline Code Editor, ZIP extraction, chmod, custom virtual hosts, and managed background process daemons for PHP, Python, Node, TypeScript, Go, Rust, and Ruby.</p>
           <div class="ws-fw-card-foot">
             <code>{len(pub_proj)} Projects</code>
             <a href="/ws-admin/public-html">File Manager →</a>
@@ -671,35 +350,117 @@ RewriteRule ^api/(.*)$ http://127.0.0.1:8080/$1 [P,L]
 
         <article class="ws-fw-bento-card" data-fw-cat="ops">
           <div class="ws-fw-card-top">
-            <div class="ws-fw-card-id">
-              <span class="ws-fw-icon-box">{ic_box}</span>
-              <span class="ws-fw-num tabular-nums">07</span>
-            </div>
+            <span class="ws-fw-num tabular-nums">07</span>
             <span class="ws-fw-tag">Cross-Platform</span>
           </div>
-          <h3>OS &amp; Mobile Builder</h3>
-          <p>Package Studio projects into Windows (<code>.exe</code>), macOS (<code>.dmg</code>), Linux (<code>.deb</code>) &amp; Android APK/PWA targets.</p>
+          <h3>Desktop &amp; Mobile OS App Builder</h3>
+          <p>Package any mounted Studio app or BaaS collection into standalone Windows (<code>.exe</code>), macOS (<code>.dmg</code>), Linux (<code>.deb</code>), or Android APK/PWA bundles backed by Workshop APIs.</p>
           <div class="ws-fw-card-foot">
-            <code>5 OS Targets</code>
+            <code>5 OS Build Targets</code>
             <a href="/ws-admin/app-builder">OS Builder →</a>
           </div>
         </article>
 
         <article class="ws-fw-bento-card" data-fw-cat="ops">
           <div class="ws-fw-card-top">
-            <div class="ws-fw-card-id">
-              <span class="ws-fw-icon-box">{ic_shield}</span>
-              <span class="ws-fw-num tabular-nums">08</span>
-            </div>
-            <span class="ws-fw-tag">Security &amp; Speed</span>
+            <span class="ws-fw-num tabular-nums">08</span>
+            <span class="ws-fw-tag">Security &amp; Edge</span>
           </div>
-          <h3>WAF, OTA &amp; Tunnel</h3>
-          <p>Real-time SQLi/XSS WAF shield, GitHub OTA Updater, Rocket micro-caching, and instant HTTPS via Cloudflare Tunnels.</p>
+          <h3>WAF Shield, RBAC &amp; Cloudflare Tunnel</h3>
+          <p>Guard routes with real-time SQLi/XSS/Traversal WAF rules, 5 role tiers, GDPR export, scheduled cron automation, and instant public HTTPS worldwide via Cloudflare Named Tunnels.</p>
           <div class="ws-fw-card-foot">
-            <code>Rocket Engine Active</code>
+            <code>Real-Time WAF Active</code>
             <a href="/ws-admin/security">Security Center →</a>
           </div>
         </article>
+      </div>
+    </section>
+
+    <!-- Interactive Platform Interface Showcase (Tabbed Gallery) -->
+    <section class="ws-fw-section alignwide">
+      <div class="ws-fw-gallery-wrap">
+        <div class="ws-fw-sec-head" style="margin-bottom:1rem;">
+          <div>
+            <p class="ws-fw-kicker">Interface Showcase</p>
+            <h2 class="ws-fw-sec-title">Explore the Unified Workshop Workspace</h2>
+            <p class="ws-fw-sec-sub">Click through real workspace interfaces captured live from this Workshop instance.</p>
+          </div>
+          <div class="ws-fw-gallery-tabs" role="tablist" aria-label="Screenshot Gallery Switcher">
+            <button type="button" class="ws-fw-gtab is-active" data-shot="dash">1. Dashboard Overview</button>
+            <button type="button" class="ws-fw-gtab" data-shot="studio">2. App Studio</button>
+            <button type="button" class="ws-fw-gtab" data-shot="pub">3. public_html cPanel</button>
+            <button type="button" class="ws-fw-gtab" data-shot="db">4. Database Studio</button>
+          </div>
+        </div>
+
+        <div class="ws-fw-gallery-stage">
+          <div class="ws-fw-shot-slide is-active" data-shot-slide="dash">
+            <div class="ws-fw-shot-frame">
+              <img src="{asset_base}/dashboard-overview.jpg" alt="Enterprise Activity Overview Dashboard" />
+            </div>
+            <div class="ws-fw-shot-caption">
+              <h4>1. Enterprise Activity Overview Dashboard</h4>
+              <p>Real-time KPI metrics, SVG platform telemetry chart, and multi-module activity feeds covering Studio, Public html, Posts, Plugins, and Databases.</p>
+              <a href="/ws-admin/" class="ws-fw-btn-outline ws-fw-btn-sm">Launch Dashboard →</a>
+            </div>
+          </div>
+
+          <div class="ws-fw-shot-slide" data-shot-slide="studio">
+            <div class="ws-fw-shot-frame">
+              <img src="{asset_base}/studio-runtime.jpg" alt="App Studio and Multi-Framework Runtime" />
+            </div>
+            <div class="ws-fw-shot-caption">
+              <h4>2. App Studio &amp; Multi-Framework Runtime</h4>
+              <p>Publish Laravel, React, Node.js, Python &amp; Android PWA apps on custom subdomains or mount directly to your homepage with registrar DNS setup.</p>
+              <a href="/ws-admin/app-studio" class="ws-fw-btn-outline ws-fw-btn-sm">Open Studio →</a>
+            </div>
+          </div>
+
+          <div class="ws-fw-shot-slide" data-shot-slide="pub">
+            <div class="ws-fw-shot-frame">
+              <img src="{asset_base}/public-html-cpanel.jpg" alt="public_html File Manager and Polyglot Hosting" />
+            </div>
+            <div class="ws-fw-shot-caption">
+              <h4>3. public_html cPanel &amp; Polyglot Hosting</h4>
+              <p>Folder-isolated hosting with live File Manager, code editor, ZIP archiving, multi-language backend runtime, and custom domain bindings.</p>
+              <a href="/ws-admin/public-html" class="ws-fw-btn-outline ws-fw-btn-sm">Open File Manager →</a>
+            </div>
+          </div>
+
+          <div class="ws-fw-shot-slide" data-shot-slide="db">
+            <div class="ws-fw-shot-frame">
+              <img src="{asset_base}/database-studio.jpg" alt="Multi-Engine Database &amp; Project SQL Studio" />
+            </div>
+            <div class="ws-fw-shot-caption">
+              <h4>4. Multi-Engine Database &amp; Project SQL Studio</h4>
+              <p>Manage SQLite, MySQL, MariaDB, PostgreSQL, SQL Server &amp; Oracle plus auto-provisioned per-project databases via an interactive SQL console.</p>
+              <a href="/ws-admin/database" class="ws-fw-btn-outline ws-fw-btn-sm">Open SQL Studio →</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Live REST API Probe Explorer -->
+    <section class="ws-fw-section alignwide">
+      <div class="ws-fw-probe-card">
+        <div class="ws-fw-probe-head">
+          <div>
+            <p class="ws-fw-kicker">Live Verification</p>
+            <h3 style="margin:0;font-size:1.3rem;font-weight:700;">Interactive REST API &amp; Runtime Probe</h3>
+            <p class="ws-muted" style="margin:4px 0 0;font-size:0.92rem;">Execute real HTTP GET requests against this live Workshop instance.</p>
+          </div>
+          <div class="ws-fw-probe-controls">
+            <select id="wsFwProbeSelect" aria-label="Select REST Endpoint">
+              <option value="/ws-json/ws/v2/posts">/ws-json/ws/v2/posts (Articles)</option>
+              <option value="/ws-json/ws/v2/pages">/ws-json/ws/v2/pages (Pages)</option>
+              <option value="/ws-json/ws/v2/categories">/ws-json/ws/v2/categories (Taxonomies)</option>
+              <option value="/ws-json/ws/v2/types">/ws-json/ws/v2/types (Post Types)</option>
+            </select>
+            <button type="button" id="wsFwProbeRunBtn" class="ws-fw-btn-primary" style="padding:8px 14px;font-size:0.86rem;">Execute Live Probe</button>
+          </div>
+        </div>
+        <pre id="wsFwProbeOutput" class="ws-fw-probe-pre">Select an endpoint above and click "Execute Live Probe" to fetch live JSON from this Workshop server.</pre>
       </div>
     </section>
     """
@@ -740,97 +501,7 @@ RewriteRule ^api/(.*)$ http://127.0.0.1:8080/$1 [P,L]
         });
       }
 
-      // 2. Interactive Framework Facilities Slideshow (Auto-play + Manual Controls)
-      var slider = document.getElementById('wsFwSlider');
-      var slideTabs = document.querySelectorAll('.ws-stab');
-      var slidePanels = document.querySelectorAll('.ws-slide');
-      var prevBtn = document.getElementById('wsSlidePrev');
-      var nextBtn = document.getElementById('wsSlideNext');
-      var toggleBtn = document.getElementById('wsSlideToggle');
-      var progressBar = document.getElementById('wsSlideProgressBar');
-      var totalSlides = slidePanels.length;
-      var currentSlide = 0;
-      var isPlaying = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      var autoTimer = null;
-      var SLIDE_INTERVAL = 5500;
-
-      function restartProgressAnimation() {
-        if (!progressBar) return;
-        progressBar.classList.remove('is-running');
-        void progressBar.offsetWidth;
-        if (isPlaying) {
-          progressBar.classList.add('is-running');
-        }
-      }
-
-      function showSlide(index) {
-        if (!totalSlides) return;
-        currentSlide = (index + totalSlides) % totalSlides;
-        slideTabs.forEach(function(t, i) {
-          t.classList.toggle('is-active', i === currentSlide);
-        });
-        slidePanels.forEach(function(p, i) {
-          p.classList.toggle('is-active', i === currentSlide);
-        });
-        restartProgressAnimation();
-      }
-
-      function startAutoPlay() {
-        clearInterval(autoTimer);
-        if (!isPlaying || !totalSlides) return;
-        restartProgressAnimation();
-        autoTimer = setInterval(function() {
-          showSlide(currentSlide + 1);
-        }, SLIDE_INTERVAL);
-      }
-
-      slideTabs.forEach(function(tab) {
-        tab.addEventListener('click', function() {
-          var idx = parseInt(tab.getAttribute('data-slide') || '0', 10);
-          showSlide(idx);
-          startAutoPlay();
-        });
-      });
-
-      if (prevBtn) {
-        prevBtn.addEventListener('click', function() {
-          showSlide(currentSlide - 1);
-          startAutoPlay();
-        });
-      }
-      if (nextBtn) {
-        nextBtn.addEventListener('click', function() {
-          showSlide(currentSlide + 1);
-          startAutoPlay();
-        });
-      }
-      if (toggleBtn) {
-        toggleBtn.textContent = isPlaying ? 'Pause' : 'Play';
-        toggleBtn.addEventListener('click', function() {
-          isPlaying = !isPlaying;
-          toggleBtn.textContent = isPlaying ? 'Pause' : 'Play';
-          if (isPlaying) {
-            startAutoPlay();
-          } else {
-            clearInterval(autoTimer);
-            if (progressBar) progressBar.classList.remove('is-running');
-          }
-        });
-      }
-
-      if (slider) {
-        slider.addEventListener('mouseenter', function() {
-          clearInterval(autoTimer);
-          if (progressBar) progressBar.classList.remove('is-running');
-        });
-        slider.addEventListener('mouseleave', function() {
-          if (isPlaying) startAutoPlay();
-        });
-      }
-
-      if (isPlaying) startAutoPlay();
-
-      // 3. Pillars filter switcher
+      // 2. Pillars filter switcher
       var filterBtns = document.querySelectorAll('.ws-fw-filter-btn');
       var bentoCards = document.querySelectorAll('#wsFwBentoGrid .ws-fw-bento-card');
       filterBtns.forEach(function(btn) {
@@ -840,766 +511,48 @@ RewriteRule ^api/(.*)$ http://127.0.0.1:8080/$1 [P,L]
           btn.classList.add('is-active');
           bentoCards.forEach(function(card) {
             var cat = card.getAttribute('data-fw-cat');
-            var match = (target === 'all' || target === cat);
-            card.style.display = match ? '' : 'none';
-            if (match) {
-              card.classList.remove('is-entering');
-              void card.offsetWidth;
-              card.classList.add('is-entering');
-            }
+            card.style.display = (target === 'all' || target === cat) ? '' : 'none';
           });
         });
       });
-    })();
-    </script>"""
 
-    return markup + "\n" + script_html
-
-
-def render_classic_docs_portal(theme_slug: str, site_ctx: dict[str, Any]) -> str:
-    """
-    Render the Documentation-First & Operations Manual landing display for the
-    second default theme (`workshop-classic`). Emphasizes how Workshop works,
-    how every admin option operates, and official documentation files (`readme.html`,
-    `README.md`, `license.txt`, and API references) while preserving consistent
-    titles and tone.
-    """
-    try:
-        db = get_database_stats()
-    except Exception:
-        db = {"engine": "sqlite", "server_version": "3.x", "storage_size": "1.2 MB", "table_count": 18, "total_rows": 24}
-
-    try:
-        par = audit_wordpress_parity()
-    except Exception:
-        par = {"parity_percent": 100.0, "matched_tables": 12, "total_tables": 12}
-
-    try:
-        apps = list_mounted_apps()
-    except Exception:
-        apps = []
-
-    try:
-        cols = list_collections()
-    except Exception:
-        cols = []
-
-    try:
-        pub_proj = list_public_html_projects()
-    except Exception:
-        pub_proj = []
-
-    drv_count = len(SUPPORTED_DATABASES)
-
-    ic_book = ui_icon("page", 17, "#b45309")
-    ic_check = ui_icon("check", 15, "#b45309")
-    ic_download = ui_icon("download", 15, "currentColor")
-    ic_globe = ui_icon("globe", 15, "#b45309")
-    ic_layers = ui_icon("layers", 15, "#b45309")
-    ic_code = ui_icon("code", 15, "#b45309")
-    ic_box = ui_icon("box", 15, "#b45309")
-    ic_terminal = ui_icon("terminal", 17, "#b45309")
-    ic_sliders = ui_icon("sliders", 17, "#b45309")
-    ic_folder = ui_icon("folder-open", 17, "#b45309")
-    ic_db = ui_icon("database", 17, "#b45309")
-    ic_shield = ui_icon("shield", 17, "#b45309")
-    ic_studio = ui_icon("studio", 17, "#b45309")
-    ic_post = ui_icon("post", 17, "#b45309")
-    ic_palette = ui_icon("palette", 17, "#b45309")
-    ic_plugin = ui_icon("plugin", 17, "#b45309")
-    ic_key = ui_icon("key", 17, "#b45309")
-    ic_server = ui_icon("server", 17, "#b45309")
-    ic_search = ui_icon("search", 15, "#64748b")
-    ic_ext = ui_icon("external", 14, "currentColor")
-
-    markup = f"""
-    <!-- Editorial Documentation Masthead -->
-    <section id="wc-overview" class="wc-masthead">
-      <div class="wc-masthead-inner">
-        <div class="wc-masthead-top">
-          <div class="wc-masthead-copy">
-            <p class="wc-kicker">High-Speed Python Core · Web Applications, SaaS &amp; Full-Stack · Documentation &amp; Operations Guide · v{esc_html(ws_config.WS_VERSION)}</p>
-            <h1 class="wc-headline">High-Speed Framework for Web Applications, SaaS &amp; Modern Software.</h1>
-            <p class="wc-lead">
-              Built for rapid software development — read the complete documentation and operational manual on how Workshop works, how every control panel option behaves, and how to deploy web applications, SaaS platforms, REST APIs, and isolated <code>public_html</code> projects across {drv_count} SQL engines.
-            </p>
-            <div class="wc-scope-strip" aria-label="Supported Software Types">
-              <span>{ic_globe} Web Applications</span>
-              <span>{ic_layers} SaaS Platforms</span>
-              <span>{ic_code} REST &amp; BaaS APIs</span>
-              <span>{ic_box} Desktop &amp; Android</span>
-            </div>
-            <div class="wc-masthead-actions">
-              <a href="/ws-admin/" class="ws-fw-btn-primary">Launch Control Panel →</a>
-              <a href="https://github.com/biswakosh/Workshop" target="_blank" rel="noopener noreferrer" class="ws-fw-btn-outline" style="gap:7px;">{ic_download} Download on GitHub</a>
-              <a href="/readme.html" target="_blank" class="ws-fw-btn-outline" style="gap:7px;">{ic_book} Read Full ReadMe</a>
-            </div>
-          </div>
-
-          <aside class="wc-doc-summary-card" aria-label="Documentation Reference Summary">
-            <div class="wc-doc-summary-head">
-              {ic_book}
-              <div>
-                <strong>Official Docs &amp; Runtime Profile</strong>
-                <span>Live instance telemetry &amp; quick reference</span>
-              </div>
-            </div>
-            <dl class="wc-doc-dl tabular-nums">
-              <div><dt>Active Engine</dt><dd>{esc_html(db.get('engine', 'sqlite').upper())} · {drv_count} SQL Drivers Ready</dd></div>
-              <div><dt>Schema Parity</dt><dd>{par['parity_percent']}% ({par['matched_tables']}/{par['total_tables']} Tables)</dd></div>
-              <div><dt>Studio Apps</dt><dd>{len(apps)} Active · Multi-Framework</dd></div>
-              <div><dt>public_html</dt><dd>{len(pub_proj)} Isolated Workspaces</dd></div>
-              <div><dt>BaaS Models</dt><dd>{len(cols)} Custom API Schemas</dd></div>
-            </dl>
-            <div class="wc-doc-summary-links">
-              <a href="/readme.html" target="_blank">readme.html {ic_ext}</a>
-              <a href="/ws-admin/docs">A–Z Manual →</a>
-              <a href="/license.txt" target="_blank">GPLv2+ License</a>
-            </div>
-          </aside>
-        </div>
-      </div>
-    </section>
-
-    <!-- Split Developer Documentation & Option Manual Shell -->
-    <section class="wc-docs-shell">
-      <!-- Sticky Left Table of Contents -->
-      <aside class="wc-docs-rail" aria-label="Documentation Navigation">
-        <div class="wc-rail-box">
-          <label for="wcDocsSearch" class="wc-rail-label">Quick Search Docs &amp; Options</label>
-          <div class="wc-rail-search">
-            {ic_search}
-            <input type="search" id="wcDocsSearch" placeholder="Search option, file, API…" autocomplete="off" />
-          </div>
-          <div id="wcSearchStatus" class="wc-search-status">10 option guides · 6 chapters</div>
-
-          <nav class="wc-toc" aria-label="Manual Chapters">
-            <p class="wc-rail-label" style="margin-top:14px;">Manual Chapters</p>
-            <a href="#docs-quickstart" class="wc-toc-link is-active">01. Quick Start &amp; Install</a>
-            <a href="#docs-workflow" class="wc-toc-link">02. How Workshop Works</a>
-            <a href="#docs-options" class="wc-toc-link">03. Every Option Explained</a>
-            <a href="#docs-files" class="wc-toc-link">04. Docs File &amp; Directory Map</a>
-            <a href="#docs-api" class="wc-toc-link">05. REST &amp; BaaS API Console</a>
-            <a href="#docs-projects" class="wc-toc-link">06. Hosted public_html &amp; Posts</a>
-          </nav>
-
-          <div class="wc-rail-docs-files">
-            <p class="wc-rail-label">Core Docs Files</p>
-            <ul>
-              <li><a href="/readme.html" target="_blank"><code>readme.html</code> · Install &amp; Entry Guide</a></li>
-              <li><a href="/license.txt" target="_blank"><code>license.txt</code> · GPLv2+ Terms</a></li>
-              <li><a href="/ws-admin/docs"><code>/ws-admin/docs</code> · Admin A–Z Docs</a></li>
-              <li><a href="https://github.com/biswakosh/Workshop" target="_blank" rel="noopener noreferrer"><code>README.md</code> · GitHub Source</a></li>
-            </ul>
-          </div>
-        </div>
-      </aside>
-
-      <!-- Main Documentation Canvas -->
-      <div class="wc-docs-main">
-        <!-- Chapter 01: Quick Start & 5-Minute Installation -->
-        <article id="docs-quickstart" class="wc-chapter">
-          <div class="wc-chapter-head">
-            <div>
-              <p class="wc-chapter-idx">01. Quick Start &amp; 5-Minute Installation</p>
-              <h2>Getting Started with Workshop Framework</h2>
-            </div>
-            <a href="/readme.html" target="_blank" class="ws-fw-btn-outline ws-fw-btn-sm" style="gap:6px;">{ic_book} View readme.html</a>
-          </div>
-          <p class="wc-chapter-intro">
-            Follow the official <code>readme.html</code> and <code>README.md</code> workflow to install Workshop locally, configure any of the 6 SQL database engines, or mount the WSGI server onto production hosting. Choose your setup mode below:
-          </p>
-
-          <div class="wc-tab-bar" role="tablist" aria-label="Installation Modes">
-            <button type="button" class="wc-tab-btn is-active" data-install-tab="cli">Local CLI Setup</button>
-            <button type="button" class="wc-tab-btn" data-install-tab="wizard">Web Installer Wizard</button>
-            <button type="button" class="wc-tab-btn" data-install-tab="wsgi">cPanel &amp; WSGI Production</button>
-          </div>
-
-          <div class="wc-tab-panel is-active" data-install-panel="cli">
-            <ol class="wc-step-list">
-              <li><strong>Clone &amp; Enter Repository:</strong> Download the open-source Python codebase from GitHub using Python 3.11+ with zero external pip bottlenecks.</li>
-              <li><strong>Initialize Schema &amp; Starter Content:</strong> Run <code>manage.py migrate</code> to build the 12-table WordPress-compatible schema, default themes, and starter records.</li>
-              <li><strong>Verify Configuration &amp; Start Server:</strong> Run <code>manage.py check</code> and launch port <code>3000</code> immediately.</li>
-            </ol>
-            <div class="wc-code-block">
-              <div class="wc-code-top">
-                <span>bash · 60-Second CLI Quick Start</span>
-                <button type="button" class="wc-copy-btn" data-copy-target="wcCliSnippet">Copy Commands</button>
-              </div>
-              <pre id="wcCliSnippet"><code>git clone https://github.com/biswakosh/Workshop.git
-cd Workshop
-python3 manage.py migrate
-python3 manage.py check
-python3 manage.py runserver 0.0.0.0:3000</code></pre>
-            </div>
-          </div>
-
-          <div class="wc-tab-panel" data-install-panel="wizard">
-            <ol class="wc-step-list">
-              <li><strong>Choose Database Engine (<code>/ws-admin/setup-config</code>):</strong> Select <strong>SQLite</strong>, <strong>MySQL</strong>, <strong>MariaDB</strong>, <strong>PostgreSQL</strong>, <strong>Microsoft SQL Server</strong>, or <strong>Oracle</strong>. All 6 Python drivers are bundled inside <code>ws_vendor/</code> and ready out of the box.</li>
-              <li><strong>Test &amp; Save Config:</strong> Click <em>Test Connection</em> to validate host, port, credentials, and prefix, then save <code>ws-content/db-config.json</code>.</li>
-              <li><strong>Run 5-Minute Install (<code>/ws-admin/install</code>):</strong> Enter your Site Title, Admin Username, Password, and Email to finalize installation and open <code>/ws-admin/</code>.</li>
-            </ol>
-            <div class="wc-inline-links">
-              <a href="/ws-admin/setup-config" class="ws-fw-btn-outline ws-fw-btn-sm">Open Database Setup Wizard →</a>
-              <a href="/ws-admin/install" class="ws-fw-btn-outline ws-fw-btn-sm">Open Installer Screen</a>
-            </div>
-          </div>
-
-          <div class="wc-tab-panel" data-install-panel="wsgi">
-            <ol class="wc-step-list">
-              <li><strong>Point Hosting Entry to <code>passenger_wsgi.py</code>:</strong> Use the built-in cPanel Passenger / Gunicorn / WSGI entry point at the project root.</li>
-              <li><strong>Harden Production Secrets:</strong> Update <code>WS_SECRET_KEY</code> in <code>ws_config.py</code>, change the default administrator password in <em>Users → Profile</em>, and connect MySQL/PostgreSQL if scaling.</li>
-              <li><strong>Bind Custom Domains:</strong> Map root or subdomains in <em>App Studio</em> or <em>public_html</em> with built-in Cloudflare, Namecheap, GoDaddy, and Route53 DNS instructions.</li>
-            </ol>
-            <div class="wc-code-block">
-              <div class="wc-code-top">
-                <span>python · wsgi production entry</span>
-                <button type="button" class="wc-copy-btn" data-copy-target="wcWsgiSnippet">Copy Entry</button>
-              </div>
-              <pre id="wcWsgiSnippet"><code># Point cPanel Python App / Gunicorn to:
-from passenger_wsgi import application</code></pre>
-            </div>
-          </div>
-        </article>
-
-        <!-- Chapter 02: How Workshop Works End-to-End -->
-        <article id="docs-workflow" class="wc-chapter">
-          <div class="wc-chapter-head">
-            <div>
-              <p class="wc-chapter-idx">02. How Workshop Works</p>
-              <h2>End-to-End Operational Workflow</h2>
-            </div>
-            <a href="/ws-admin/docs" class="ws-fw-btn-outline ws-fw-btn-sm">Open Full Admin Docs →</a>
-          </div>
-          <p class="wc-chapter-intro">
-            Understand how incoming requests flow through Workshop's high-speed Python router, theme engine, app runtime, and multi-engine database layer. Select any stage below to inspect how it operates:
-          </p>
-
-          <div class="wc-flow-steps" role="tablist" aria-label="Workshop Workflow Stages">
-            <button type="button" class="wc-flow-btn is-active" data-flow-step="0">
-              <span>Step 1</span>
-              <strong>Request &amp; Route Dispatch</strong>
-            </button>
-            <button type="button" class="wc-flow-btn" data-flow-step="1">
-              <span>Step 2</span>
-              <strong>Theme &amp; App Rendering</strong>
-            </button>
-            <button type="button" class="wc-flow-btn" data-flow-step="2">
-              <span>Step 3</span>
-              <strong>Project DB &amp; BaaS API</strong>
-            </button>
-            <button type="button" class="wc-flow-btn" data-flow-step="3">
-              <span>Step 4</span>
-              <strong>WAF Security &amp; OTA</strong>
-            </button>
-          </div>
-
-          <div class="wc-flow-detail is-active" data-flow-panel="0">
-            <h3>Step 1 — Request Entry, Virtual Hosts &amp; Micro-Cache</h3>
-            <p>Every HTTP request enters through <code>workshop/urls.py</code> and <code>ws_index.py</code>. Before hitting the database, the WAF Shield inspects inputs, Virtual Host rules check custom domain bindings, and the in-memory Rocket Micro-Cache (<code>ws_includes/fast_cache.py</code>) serves cached guest pages in under 1ms.</p>
-            <div class="wc-flow-meta">
-              <span>Core Files: <code>workshop/urls.py</code>, <code>ws_index.py</code>, <code>ws_blog_header.py</code></span>
-              <a href="/ws-admin/">Inspect Dashboard →</a>
-            </div>
-          </div>
-
-          <div class="wc-flow-detail" data-flow-panel="1">
-            <h3>Step 2 — Dual Theme Engine &amp; Multi-Framework App Router</h3>
-            <p>If a Studio App is mounted to <code>/</code> or a subdomain, <code>ws_compat/framework_bridge.py</code> serves the Laravel, React, Node.js, Python, or Android PWA build directly. Otherwise, <code>ws_compat/theme_engine.py</code> checks the active theme: modern Gutenberg Block Themes (<code>workshop-studio</code> via <code>theme.json</code>) or Classic PHP Templates (<code>workshop-classic</code> via <code>ws_compat/php_bridge.py</code>).</p>
-            <div class="wc-flow-meta">
-              <span>Core Files: <code>ws_compat/theme_engine.py</code>, <code>ws_compat/php_bridge.py</code></span>
-              <a href="/ws-admin/themes">Switch Themes →</a>
-            </div>
-          </div>
-
-          <div class="wc-flow-detail" data-flow-panel="2">
-            <h3>Step 3 — Multi-Engine SQL Dialect &amp; Isolated Project DBs</h3>
-            <p><code>ws_includes/db.py</code> and <code>ws_includes/db_dialects.py</code> translate queries transparently across SQLite, MySQL, MariaDB, PostgreSQL, MSSQL, and Oracle. Simultaneously, every project created in App Studio or <code>public_html</code> auto-provisions its own isolated project database manageable inside the browser SQL Studio.</p>
-            <div class="wc-flow-meta">
-              <span>Core Files: <code>ws_includes/db.py</code>, <code>ws_includes/db_dialects.py</code>, <code>ws_includes/db_manager.py</code></span>
-              <a href="/ws-admin/database?tab=projects">Open SQL Studio →</a>
-            </div>
-          </div>
-
-          <div class="wc-flow-detail" data-flow-panel="3">
-            <h3>Step 4 — Background Cron, Security Hardening &amp; GitHub OTA</h3>
-            <p>Scheduled publishing, sitemap regeneration, and plugin hooks run via <code>ws_cron.py</code>. Administrators configure firewall rules inside <code>/ws-admin/security</code>, export WXR XML backups in Tools, and fetch verified updates directly from GitHub releases via <code>/ws-admin/settings?tab=updates</code>.</p>
-            <div class="wc-flow-meta">
-              <span>Core Files: <code>ws_cron.py</code>, <code>ws_admin/includes/class_ws_security.py</code></span>
-              <a href="/ws-admin/settings?tab=updates">Check Updates →</a>
-            </div>
-          </div>
-        </article>
-
-        <!-- Chapter 03: Complete Option-by-Option Manual -->
-        <article id="docs-options" class="wc-chapter">
-          <div class="wc-chapter-head">
-            <div>
-              <p class="wc-chapter-idx">03. Every Option Explained</p>
-              <h2>How Each Control Panel Option Works</h2>
-            </div>
-            <span class="wc-chapter-count tabular-nums" id="wcOptionCount">10 Options</span>
-          </div>
-          <p class="wc-chapter-intro">
-            Use the category filters or sidebar search to explore what every tool and menu option inside <code>/ws-admin/</code> does and the exact steps to operate it.
-          </p>
-
-          <div class="wc-filter-bar" role="group" aria-label="Filter Options by Category">
-            <button type="button" class="wc-filter-btn is-active" data-opt-filter="all">All Options</button>
-            <button type="button" class="wc-filter-btn" data-opt-filter="cms">Publishing &amp; Themes</button>
-            <button type="button" class="wc-filter-btn" data-opt-filter="apps">App Studio &amp; Builds</button>
-            <button type="button" class="wc-filter-btn" data-opt-filter="hosting">public_html Hosting</button>
-            <button type="button" class="wc-filter-btn" data-opt-filter="data">Database &amp; BaaS</button>
-            <button type="button" class="wc-filter-btn" data-opt-filter="ops">Security &amp; Updates</button>
-          </div>
-
-          <div class="wc-options-grid" id="wcOptionsGrid">
-            <div class="wc-option-card" data-opt-cat="cms" data-search="dashboard overview kpi telemetry activity stream quick draft health">
-              <div class="wc-opt-top">
-                <span class="wc-opt-icon">{ic_sliders}</span>
-                <div>
-                  <div class="wc-opt-code">/ws-admin/</div>
-                  <h3>01. Enterprise Activity Dashboard</h3>
-                </div>
-              </div>
-              <p class="wc-opt-desc"><strong>What it does:</strong> Central command screen displaying real-time site KPIs, SVG platform telemetry, Quick Draft editor, and cross-module activity logs.</p>
-              <p class="wc-opt-how"><strong>How to use:</strong> Sign in at <code>/ws-login</code>, review active DB engine and site health alerts, publish a Quick Draft, or jump into Studio and Public html tabs.</p>
-              <a href="/ws-admin/" class="wc-opt-link">Open Dashboard →</a>
-            </div>
-
-            <div class="wc-option-card" data-opt-cat="cms" data-search="posts pages media library categories tags wxr xml export import rss">
-              <div class="wc-opt-top">
-                <span class="wc-opt-icon">{ic_post}</span>
-                <div>
-                  <div class="wc-opt-code">/ws-admin/edit · /ws-admin/upload</div>
-                  <h3>02. Posts, Pages &amp; Media Library</h3>
-                </div>
-              </div>
-              <p class="wc-opt-desc"><strong>What it does:</strong> Full editorial publishing workflow supporting articles, static pages, taxonomies, revision history, image uploads, and WXR XML portability.</p>
-              <p class="wc-opt-how"><strong>How to use:</strong> Click <em>Posts → Add New</em> to compose rich HTML or shortcode content, assign categories and featured images, and schedule or publish immediately.</p>
-              <a href="/ws-admin/edit" class="wc-opt-link">Manage Posts →</a>
-            </div>
-
-            <div class="wc-option-card" data-opt-cat="cms" data-search="themes switcher workshop studio classic documentation site editor customizer menus widgets">
-              <div class="wc-opt-top">
-                <span class="wc-opt-icon">{ic_palette}</span>
-                <div>
-                  <div class="wc-opt-code">/ws-admin/themes · /ws-admin/site-editor</div>
-                  <h3>03. Themes, Customizer &amp; Full Site Editor</h3>
-                </div>
-              </div>
-              <p class="wc-opt-desc"><strong>What it does:</strong> Switch between <code>workshop-studio</code> (Showcase) and <code>workshop-classic</code> (Docs Portal), upload WordPress <code>.zip</code> themes, and edit templates visually.</p>
-              <p class="wc-opt-how"><strong>How to use:</strong> Open <em>Appearance → Themes</em> to preview or activate any theme, use <em>Customize</em> for accent colors and navigation menus, or edit HTML/PHP files directly.</p>
-              <a href="/ws-admin/themes" class="wc-opt-link">Open Themes →</a>
-            </div>
-
-            <div class="wc-option-card" data-opt-cat="apps" data-search="app studio laravel react vite nodejs python android pwa subdomain custom domain dns">
-              <div class="wc-opt-top">
-                <span class="wc-opt-icon">{ic_studio}</span>
-                <div>
-                  <div class="wc-opt-code">/ws-admin/app-studio</div>
-                  <h3>04. App Studio &amp; Subdomain Router</h3>
-                </div>
-              </div>
-              <p class="wc-opt-desc"><strong>What it does:</strong> Scaffolds, runs, and routes Laravel, React + Vite, Node.js, Python, and Android PWA web applications at <code>/apps/&lt;slug&gt;/</code>, subdomains, or root <code>/</code>.</p>
-              <p class="wc-opt-how"><strong>How to use:</strong> Select a framework template, start the project runtime, and bind custom domains with step-by-step Cloudflare, Namecheap, GoDaddy, or Route53 DNS guides.</p>
-              <a href="/ws-admin/app-studio" class="wc-opt-link">Open App Studio →</a>
-            </div>
-
-            <div class="wc-option-card" data-opt-cat="hosting" data-search="public_html cpanel file manager zip extract chmod php python node go ruby polyglot runtime">
-              <div class="wc-opt-top">
-                <span class="wc-opt-icon">{ic_folder}</span>
-                <div>
-                  <div class="wc-opt-code">/ws-admin/public-html</div>
-                  <h3>05. public_html cPanel &amp; Polyglot Runtime</h3>
-                </div>
-              </div>
-              <p class="wc-opt-desc"><strong>What it does:</strong> Provides isolated multi-folder hosting inside <code>public_html/</code> with an in-browser File Manager, code editor, ZIP archive tools, and multi-language task runner.</p>
-              <p class="wc-opt-how"><strong>How to use:</strong> Create a folder or upload a <code>.zip</code> bundle, inspect or edit files live, execute PHP/Python/Node/Go scripts under the Runtime tab, and map folder domain roots.</p>
-              <a href="/ws-admin/public-html" class="wc-opt-link">Open public_html →</a>
-            </div>
-
-            <div class="wc-option-card" data-opt-cat="data" data-search="database studio sqlite mysql mariadb postgresql mssql oracle setup-config sql query dump">
-              <div class="wc-opt-top">
-                <span class="wc-opt-icon">{ic_db}</span>
-                <div>
-                  <div class="wc-opt-code">/ws-admin/database · /ws-admin/setup-config</div>
-                  <h3>06. 6-Engine Database &amp; Project SQL Studio</h3>
-                </div>
-              </div>
-              <p class="wc-opt-desc"><strong>What it does:</strong> Connects core Workshop tables to SQLite, MySQL, MariaDB, PostgreSQL, MSSQL, or Oracle, and auto-provisions dedicated SQLite databases for every project.</p>
-              <p class="wc-opt-how"><strong>How to use:</strong> Switch core engines via <em>Setup Config</em> (all drivers bundled in <code>ws_vendor/</code>), or open the <em>SQL Studio</em> tab to run queries, create tables, and import/export dumps.</p>
-              <a href="/ws-admin/database?tab=projects" class="wc-opt-link">Open SQL Studio →</a>
-            </div>
-
-            <div class="wc-option-card" data-opt-cat="data" data-search="baas data models headless api keys bearer rest json crud schema">
-              <div class="wc-opt-top">
-                <span class="wc-opt-icon">{ic_key}</span>
-                <div>
-                  <div class="wc-opt-code">/ws-admin/baas-models · /ws-admin/baas-keys</div>
-                  <h3>07. BaaS Data Models &amp; Scoped API Keys</h3>
-                </div>
-              </div>
-              <p class="wc-opt-desc"><strong>What it does:</strong> Lets web, SaaS, and mobile apps store structured records via auto-generated REST endpoints at <code>/ws-json/baas/v1/&lt;model&gt;</code>.</p>
-              <p class="wc-opt-how"><strong>How to use:</strong> Define a custom collection schema in <em>BaaS Models</em>, issue a scoped Bearer token in <em>API Keys</em>, and perform authenticated JSON CRUD requests immediately.</p>
-              <a href="/ws-admin/baas-models" class="wc-opt-link">Configure BaaS →</a>
-            </div>
-
-            <div class="wc-option-card" data-opt-cat="apps" data-search="desktop android app builder windows macos linux pwa package manifest">
-              <div class="wc-opt-top">
-                <span class="wc-opt-icon">{ic_server}</span>
-                <div>
-                  <div class="wc-opt-code">/ws-admin/app-builder</div>
-                  <h3>08. Desktop &amp; Android App Builder</h3>
-                </div>
-              </div>
-              <p class="wc-opt-desc"><strong>What it does:</strong> Compiles and packages web applications into target distribution manifests and wrappers for Windows, macOS, Linux, and Android.</p>
-              <p class="wc-opt-how"><strong>How to use:</strong> Choose your source Studio app or public URL, set application ID, icon, and permissions, then generate the build package manifest.</p>
-              <a href="/ws-admin/app-builder" class="wc-opt-link">Open App Builder →</a>
-            </div>
-
-            <div class="wc-option-card" data-opt-cat="cms" data-search="plugins php hooks add_action add_filter shortcodes zip bridge">
-              <div class="wc-opt-top">
-                <span class="wc-opt-icon">{ic_plugin}</span>
-                <div>
-                  <div class="wc-opt-code">/ws-admin/plugins</div>
-                  <h3>09. Plugins, Action Hooks &amp; Shortcodes</h3>
-                </div>
-              </div>
-              <p class="wc-opt-desc"><strong>What it does:</strong> Bridges standard WordPress PHP plugins and custom Python extensions into Workshop's <code>add_action</code>, <code>add_filter</code>, and <code>add_shortcode</code> registry.</p>
-              <p class="wc-opt-how"><strong>How to use:</strong> Activate bundled plugins, upload custom plugin <code>.zip</code> archives, inspect discovered hooks, and embed shortcodes inside any page or post.</p>
-              <a href="/ws-admin/plugins" class="wc-opt-link">Manage Plugins →</a>
-            </div>
-
-            <div class="wc-option-card" data-opt-cat="ops" data-search="security waf shield cron updates ota github settings health">
-              <div class="wc-opt-top">
-                <span class="wc-opt-icon">{ic_shield}</span>
-                <div>
-                  <div class="wc-opt-code">/ws-admin/security · /ws-admin/settings?tab=updates</div>
-                  <h3>10. WAF Security, Cron &amp; GitHub OTA Updates</h3>
-                </div>
-              </div>
-              <p class="wc-opt-desc"><strong>What it does:</strong> Protects endpoints with rate limiting &amp; WAF inspection, manages scheduled cron jobs, and checks GitHub releases for 1-click software updates.</p>
-              <p class="wc-opt-how"><strong>How to use:</strong> Tune firewall policies under <em>Security</em>, inspect scheduled events in <em>Cron</em>, and verify or apply new platform releases from <em>Settings → Updates</em>.</p>
-              <a href="/ws-admin/security" class="wc-opt-link">Security &amp; Updates →</a>
-            </div>
-          </div>
-
-          <div id="wcOptionsEmpty" class="wc-empty-notice" style="display:none;">
-            No options match your search filter. <button type="button" id="wcClearSearchBtn" class="wc-inline-reset">Reset Filter</button>
-          </div>
-        </article>
-
-        <!-- Chapter 04: Official Docs File & Architecture Map -->
-        <article id="docs-files" class="wc-chapter">
-          <div class="wc-chapter-head">
-            <div>
-              <p class="wc-chapter-idx">04. Docs File &amp; Architecture</p>
-              <h2>Official Documentation Files &amp; Directory Structure</h2>
-            </div>
-            <a href="https://github.com/biswakosh/Workshop" target="_blank" rel="noopener noreferrer" class="ws-fw-btn-outline ws-fw-btn-sm" style="gap:6px;">{ic_download} GitHub Repo</a>
-          </div>
-          <p class="wc-chapter-intro">
-            Workshop ships with human-readable documentation right inside the project root and admin console so developers and server administrators always have an offline-ready reference.
-          </p>
-
-          <div class="wc-docs-files-grid">
-            <div class="wc-file-card">
-              <div class="wc-file-head">
-                <strong><code>/readme.html</code> — Official ReadMe Guide</strong>
-                <a href="/readme.html" target="_blank">Open File ↗</a>
-              </div>
-              <p>Complete first-run guide covering the 5-Minute Installation steps, core entry URLs (Website, Admin, Studio, public_html, Database Studio, REST API), interface screenshots, and license terms.</p>
-            </div>
-
-            <div class="wc-file-card">
-              <div class="wc-file-head">
-                <strong><code>/ws-admin/docs</code> — Interactive A–Z Admin Manual</strong>
-                <a href="/ws-admin/docs">Open Inside Admin →</a>
-              </div>
-              <p>Searchable in-app documentation portal automatically synchronized with your active database engine, installed plugins, mounted Studio apps, and scheduled cron hooks.</p>
-            </div>
-
-            <div class="wc-file-card">
-              <div class="wc-file-head">
-                <strong><code>README.md</code> — Repository Engineering Spec</strong>
-                <a href="https://github.com/biswakosh/Workshop#readme" target="_blank" rel="noopener noreferrer">View on GitHub ↗</a>
-              </div>
-              <p>Covers platform architecture, capability matrix, App Studio subdomain routing, polyglot runtime commands, REST &amp; BaaS schemas, roadmap, and contribution workflow.</p>
-            </div>
-
-            <div class="wc-file-card">
-              <div class="wc-file-head">
-                <strong><code>/license.txt</code> — GPLv2+ Open-Source License</strong>
-                <a href="/license.txt" target="_blank">Read License ↗</a>
-              </div>
-              <p>Workshop CMS &amp; Framework is free open-source software licensed under the GNU General Public License v2.0 or later, free for personal, agency, and commercial SaaS deployments.</p>
-            </div>
-          </div>
-
-          <h3 class="wc-subhead">Codebase Directory Structure</h3>
-          <div class="wc-table-wrap">
-            <table class="wc-dir-table">
-              <thead>
-                <tr>
-                  <th>Path / Module</th>
-                  <th>Purpose &amp; Responsibilities</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr data-dir-row="manage.py cli migrate check runserver">
-                  <td><code>manage.py</code></td>
-                  <td>CLI entry point for database migrations (<code>migrate</code>), health checks (<code>check</code>), and HTTP server startup (<code>runserver 0.0.0.0:3000</code>).</td>
-                </tr>
-                <tr data-dir-row="passenger_wsgi.py wsgi cpanel hosting">
-                  <td><code>passenger_wsgi.py</code></td>
-                  <td>Production WSGI adapter compatible with cPanel Python App, Gunicorn, and uWSGI servers.</td>
-                </tr>
-                <tr data-dir-row="ws_config.py configuration secret prefix database">
-                  <td><code>ws_config.py</code></td>
-                  <td>Site configuration, security salts, table prefix, active database defaults, and vendored driver path setup.</td>
-                </tr>
-                <tr data-dir-row="workshop/ server.py urls.py dispatcher router">
-                  <td><code>workshop/</code></td>
-                  <td>Core HTTP/WSGI dispatcher, static asset handler, REST routing, and virtual-host / subdomain mapper.</td>
-                </tr>
-                <tr data-dir-row="ws_includes/ db_dialects.py hooks query fast_cache">
-                  <td><code>ws_includes/</code></td>
-                  <td>6-engine SQL dialect adapter, WordPress <code>WS_Query</code>, hook registry, micro-cache, auth, and REST API controllers.</td>
-                </tr>
-                <tr data-dir-row="ws_compat/ theme_engine.py php_bridge.py framework_bridge">
-                  <td><code>ws_compat/</code></td>
-                  <td>FSE Block &amp; Classic PHP theme engine, PHP plugin bridge, App Studio manager, and <code>public_html</code> polyglot runtime.</td>
-                </tr>
-                <tr data-dir-row="ws_admin/ control panel setup-config install docs">
-                  <td><code>ws_admin/</code></td>
-                  <td>Modular Admin UI: Dashboard, Posts, Themes, App Studio, public_html cPanel, Database Studio, WAF Security, and Docs.</td>
-                </tr>
-                <tr data-dir-row="public_html/ isolated projects websites">
-                  <td><code>public_html/</code></td>
-                  <td>Isolated folder web root where each directory runs as an independent site or polyglot backend service.</td>
-                </tr>
-                <tr data-dir-row="ws-content/ themes plugins uploads sqlite database">
-                  <td><code>ws-content/</code></td>
-                  <td>Persistent content directory holding active themes, plugins, media uploads, DB profiles, and local SQLite data.</td>
-                </tr>
-                <tr data-dir-row="ws_vendor/ bundled database drivers pymysql pg8000 pytds oracledb">
-                  <td><code>ws_vendor/</code></td>
-                  <td>Self-contained Python database drivers (<code>pymysql</code>, <code>pg8000</code>, <code>pytds</code>, <code>oracledb</code>) ready without external <code>pip</code>.</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </article>
-
-        <!-- Chapter 05: REST & Headless BaaS API Live Console -->
-        <article id="docs-api" class="wc-chapter">
-          <div class="wc-chapter-head">
-            <div>
-              <p class="wc-chapter-idx">05. REST &amp; Headless BaaS API</p>
-              <h2>API Reference &amp; Live Endpoint Tester</h2>
-            </div>
-            <a href="/ws-json/ws/v2/" target="_blank" class="ws-fw-btn-outline ws-fw-btn-sm">API Index ↗</a>
-          </div>
-          <p class="wc-chapter-intro">
-            Query articles, pages, taxonomies, or custom BaaS models from React, mobile apps, or external services. Test live JSON responses directly below:
-          </p>
-
-          <div class="wc-table-wrap" style="margin-bottom:18px;">
-            <table class="wc-dir-table">
-              <thead>
-                <tr>
-                  <th>Method &amp; Endpoint</th>
-                  <th>Description</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr data-dir-row="get /ws-json/ws/v2/posts articles wordpress">
-                  <td><code>GET /ws-json/ws/v2/posts</code></td>
-                  <td>Fetch published posts &amp; articles (also mirrored at <code>/wp-json/wp/v2/posts</code>).</td>
-                </tr>
-                <tr data-dir-row="get /ws-json/ws/v2/pages static pages">
-                  <td><code>GET /ws-json/ws/v2/pages</code></td>
-                  <td>Retrieve static documentation or landing pages.</td>
-                </tr>
-                <tr data-dir-row="get /ws-json/ws/v2/categories taxonomy">
-                  <td><code>GET /ws-json/ws/v2/categories</code></td>
-                  <td>List content categories and item counts.</td>
-                </tr>
-                <tr data-dir-row="get /ws-json/ws/v2/themes active">
-                  <td><code>GET /ws-json/ws/v2/themes</code></td>
-                  <td>Inspect installed themes and currently active stylesheet.</td>
-                </tr>
-                <tr data-dir-row="get post /ws-json/baas/v1/ headless models">
-                  <td><code>GET · POST /ws-json/baas/v1/&lt;model&gt;</code></td>
-                  <td>Dynamic CRUD endpoints for custom BaaS collections using scoped Bearer API keys.</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div class="wc-api-console">
-            <div class="wc-api-bar">
-              <label for="wcApiSelect" class="wc-api-label">Live GET Request</label>
-              <select id="wcApiSelect" class="wc-api-select">
-                <option value="/ws-json/ws/v2/posts">/ws-json/ws/v2/posts</option>
-                <option value="/ws-json/ws/v2/pages">/ws-json/ws/v2/pages</option>
-                <option value="/ws-json/ws/v2/categories">/ws-json/ws/v2/categories</option>
-                <option value="/ws-json/ws/v2/themes">/ws-json/ws/v2/themes</option>
-                <option value="/ws-json/ws/v2/">/ws-json/ws/v2/</option>
-              </select>
-              <button type="button" id="wcApiRunBtn" class="ws-fw-btn-primary ws-fw-btn-sm">Send GET Request →</button>
-            </div>
-            <pre id="wcApiOutput" class="wc-api-output">Select an endpoint above and click "Send GET Request →" to inspect live JSON from this Workshop instance.</pre>
-          </div>
-        </article>
-      </div>
-    </section>
-    <div id="docs-projects"></div>
-    """
-
-    script_html = """
-    <script>
-    (function() {
-      // 1. Installation Mode Tabs
-      var installBtns = document.querySelectorAll('[data-install-tab]');
-      var installPanels = document.querySelectorAll('[data-install-panel]');
-      installBtns.forEach(function(btn) {
-        btn.addEventListener('click', function() {
-          var key = btn.getAttribute('data-install-tab');
-          installBtns.forEach(function(b) { b.classList.remove('is-active'); });
-          installPanels.forEach(function(p) {
-            p.classList.toggle('is-active', p.getAttribute('data-install-panel') === key);
+      // 3. Screenshot Gallery Tab Switcher
+      var shotTabs = document.querySelectorAll('.ws-fw-gtab');
+      var shotSlides = document.querySelectorAll('.ws-fw-shot-slide');
+      shotTabs.forEach(function(tab) {
+        tab.addEventListener('click', function() {
+          var target = tab.getAttribute('data-shot');
+          shotTabs.forEach(function(t) { t.classList.remove('is-active'); });
+          tab.classList.add('is-active');
+          shotSlides.forEach(function(slide) {
+            slide.classList.toggle('is-active', slide.getAttribute('data-shot-slide') === target);
           });
-          btn.classList.add('is-active');
         });
       });
 
-      // 2. Copy Code Snippets
-      document.querySelectorAll('.wc-copy-btn').forEach(function(btn) {
-        btn.addEventListener('click', function() {
-          var targetId = btn.getAttribute('data-copy-target');
-          var el = targetId ? document.getElementById(targetId) : null;
-          if (!el) return;
-          var txt = el.textContent || '';
-          var orig = btn.textContent;
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(txt).catch(function() {});
-          }
-          btn.textContent = 'Copied!';
-          setTimeout(function() { btn.textContent = orig; }, 1600);
-        });
-      });
-
-      // 3. How Workshop Works Stepper
-      var flowBtns = document.querySelectorAll('[data-flow-step]');
-      var flowPanels = document.querySelectorAll('[data-flow-panel]');
-      flowBtns.forEach(function(btn) {
-        btn.addEventListener('click', function() {
-          var idx = btn.getAttribute('data-flow-step');
-          flowBtns.forEach(function(b) { b.classList.remove('is-active'); });
-          flowPanels.forEach(function(p) {
-            p.classList.toggle('is-active', p.getAttribute('data-flow-panel') === idx);
-          });
-          btn.classList.add('is-active');
-        });
-      });
-
-      // 4. Options Filter Tabs + Live Sidebar Docs Search
-      var activeCat = 'all';
-      var optFilterBtns = document.querySelectorAll('[data-opt-filter]');
-      var optCards = document.querySelectorAll('#wcOptionsGrid .wc-option-card');
-      var searchInput = document.getElementById('wcDocsSearch');
-      var searchStatus = document.getElementById('wcSearchStatus');
-      var optCountEl = document.getElementById('wcOptionCount');
-      var emptyEl = document.getElementById('wcOptionsEmpty');
-      var clearBtn = document.getElementById('wcClearSearchBtn');
-
-      function applyOptionFilters() {
-        var q = searchInput ? (searchInput.value || '').trim().toLowerCase() : '';
-        var visible = 0;
-        optCards.forEach(function(card) {
-          var cat = card.getAttribute('data-opt-cat') || '';
-          var hay = ((card.getAttribute('data-search') || '') + ' ' + (card.textContent || '')).toLowerCase();
-          var catMatch = (activeCat === 'all' || cat === activeCat);
-          var textMatch = (!q || hay.indexOf(q) !== -1);
-          var show = catMatch && textMatch;
-          card.style.display = show ? '' : 'none';
-          if (show) visible += 1;
-        });
-        if (optCountEl) optCountEl.textContent = visible + (visible === 1 ? ' Option' : ' Options');
-        if (searchStatus) {
-          searchStatus.textContent = q
-            ? (visible + ' matching option guide' + (visible === 1 ? '' : 's'))
-            : '10 option guides · 6 chapters';
-        }
-        if (emptyEl) emptyEl.style.display = visible === 0 ? '' : 'none';
-      }
-
-      optFilterBtns.forEach(function(btn) {
-        btn.addEventListener('click', function() {
-          activeCat = btn.getAttribute('data-opt-filter') || 'all';
-          optFilterBtns.forEach(function(b) { b.classList.remove('is-active'); });
-          btn.classList.add('is-active');
-          applyOptionFilters();
-        });
-      });
-
-      if (searchInput) {
-        searchInput.addEventListener('input', function() {
-          applyOptionFilters();
-        });
-      }
-
-      if (clearBtn) {
-        clearBtn.addEventListener('click', function() {
-          activeCat = 'all';
-          if (searchInput) searchInput.value = '';
-          optFilterBtns.forEach(function(b) {
-            b.classList.toggle('is-active', b.getAttribute('data-opt-filter') === 'all');
-          });
-          applyOptionFilters();
-        });
-      }
-
-      // 5. Sticky TOC Active Link Highlight
-      var tocLinks = document.querySelectorAll('.wc-toc-link');
-      tocLinks.forEach(function(link) {
-        link.addEventListener('click', function() {
-          tocLinks.forEach(function(l) { l.classList.remove('is-active'); });
-          link.classList.add('is-active');
-        });
-      });
-
-      // 6. Live REST Endpoint Tester
-      var apiSelect = document.getElementById('wcApiSelect');
-      var apiBtn = document.getElementById('wcApiRunBtn');
-      var apiOut = document.getElementById('wcApiOutput');
-      if (apiBtn && apiSelect && apiOut) {
-        apiBtn.addEventListener('click', function() {
-          var endpoint = apiSelect.value || '/ws-json/ws/v2/posts';
-          apiOut.textContent = 'Fetching GET ' + endpoint + ' ...';
-          fetch(endpoint, { headers: { 'Accept': 'application/json' } })
+      // 4. Live REST Probe
+      var probeBtn = document.getElementById('wsFwProbeRunBtn');
+      var probeSel = document.getElementById('wsFwProbeSelect');
+      var probeOut = document.getElementById('wsFwProbeOutput');
+      if (probeBtn && probeSel && probeOut) {
+        probeBtn.addEventListener('click', function() {
+          var url = probeSel.value;
+          probeOut.textContent = 'Sending GET ' + url + ' ...';
+          fetch(url)
+            .then(function(r) { return r.json().then(function(d) { return { status: r.status, data: d }; }); })
             .then(function(res) {
-              return res.text().then(function(txt) {
-                try {
-                  var parsed = JSON.parse(txt);
-                  apiOut.textContent = 'HTTP ' + res.status + ' · GET ' + endpoint + '\\n\\n' + JSON.stringify(parsed, null, 2).slice(0, 2400);
-                } catch (e) {
-                  apiOut.textContent = 'HTTP ' + res.status + ' · GET ' + endpoint + '\\n\\n' + txt.slice(0, 1200);
-                }
-              });
+              var str = JSON.stringify(res.data, null, 2);
+              if (str.length > 1100) str = str.slice(0, 1100) + '\\n... (truncated preview)';
+              probeOut.textContent = 'HTTP ' + res.status + ' OK · GET ' + url + '\\n\\n' + str;
             })
-            .catch(function(err) {
-              apiOut.textContent = 'Request failed: ' + err;
+            .catch(function(e) {
+              probeOut.textContent = 'Request failed: ' + e.message;
             });
         });
       }
     })();
-    </script>
-    """
+    </script>"""
+
     return markup + "\n" + script_html
 
 
@@ -1920,16 +873,8 @@ def _compile_theme_json_css(theme_dir: Path, theme_slug: str) -> str:
     .has-medium-font-size {{ font-size: var(--wp--preset--font-size--medium); }}
     .has-large-font-size {{ font-size: var(--wp--preset--font-size--large); }}
     .has-x-large-font-size {{ font-size: var(--wp--preset--font-size--x-large); }}
-    .ws-header-wrap {{ position: sticky; top: 0; z-index: 100; border-bottom: 1px solid rgba(15,23,42,0.08); background: rgba(255,255,255,0.95); backdrop-filter: blur(12px); }}
-    .ws-header-inner {{ max-width: var(--wp--style--global--wide-size); margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }}
-    .ws-brand-wrap {{ display: flex; align-items: center; gap: 12px; }}
-    .ws-brand-wordmark, .ws-brand-wrap .wp-block-site-title a {{ font-weight: 800; color: #0f172a; text-decoration: none; white-space: nowrap; }}
-    .ws-nav-list {{ display: flex; align-items: center; gap: 28px; list-style: none; margin: 0; padding: 0; }}
-    .ws-nav-list a {{ color: #64748b; text-decoration: none; font-weight: 500; font-size: 0.93rem; white-space: nowrap; }}
-    .ws-nav-list a:hover {{ color: #0f172a; }}
-    .ws-header-actions {{ display: flex; align-items: center; gap: 12px; }}
-    .ws-nav-cta {{ display: inline-flex; align-items: center; gap: 6px; padding: 7px 16px; border-radius: 6px; background: #0f172a; color: #fff; font-size: 0.88rem; font-weight: 600; text-decoration: none; white-space: nowrap; }}
-    .ws-mobile-toggle {{ display: none; background: transparent; border: 1px solid rgba(15,23,42,0.14); border-radius: 6px; padding: 6px 12px; font-size: 0.88rem; cursor: pointer; }}
+    .ws-header-wrap {{ border-bottom: 1px solid rgba(15,23,42,0.08); background: rgba(255,255,255,0.92); backdrop-filter: blur(8px); }}
+    .ws-header-inner {{ max-width: var(--wp--style--global--wide-size); margin: 0 auto; padding: 18px 24px; display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }}
     .ws-custom-header-banner {{ max-width: var(--wp--style--global--wide-size); margin: 1.25rem auto 0; padding: 0 24px; }}
     .ws-custom-header-banner img {{ width: 100%; max-height: 260px; object-fit: cover; border-radius: 8px; }}
     .ws-footer-wrap {{ border-top: 1px solid rgba(15,23,42,0.08); margin-top: 4rem; padding: 3rem 24px; }}
@@ -2016,67 +961,17 @@ def _render_block_template(
         attrs = json.loads(m.group(1)) if m.group(1) else {}
         slug = attrs.get("slug", "")
         part_file = theme_dir / "parts" / f"{slug}.html"
-        part_raw = ""
         if part_file.exists():
             part_raw = part_file.read_text(encoding="utf-8", errors="ignore")
-        elif slug == "header":
-            part_raw = (
-                '<div class="ws-header-inner">'
-                '<div class="ws-brand-wrap"><!-- wp:site-logo /--><!-- wp:site-title /--></div>'
-                '<div class="ws-nav-slot" id="wsNavSlot"><nav aria-label="Primary navigation">'
-                '<ul class="ws-nav-list">'
-                '<li><a href="/#ws-hero">Overview</a></li>'
-                '<li><a href="/#framework-slideshow">Facilities</a></li>'
-                '<li><a href="/#framework-pillars">Architecture</a></li>'
-                '<li><a href="/readme.html">Docs</a></li>'
-                '</ul></nav></div>'
-                '<div class="ws-header-actions">'
-                '<a class="ws-nav-cta" href="/ws-admin/">Admin Console &rarr;</a>'
-                '<button type="button" class="ws-mobile-toggle" id="wsMobileToggle" aria-expanded="false" aria-controls="wsNavSlot">Menu</button>'
-                '</div></div>'
-            )
-        elif slug == "footer":
-            part_raw = (
-                '<div class="ws-footer-inner"><div class="ws-footer-grid">'
-                '<div class="ws-footer-brand">'
-                '<div class="ws-brand-wrap" style="margin-bottom:8px;"><!-- wp:site-logo /--><!-- wp:site-title /--></div>'
-                '<!-- wp:site-tagline /-->'
-                '<p class="ws-footer-copy">High-speed Python framework &amp; CMS engineered for web applications, SaaS platforms, enterprise software &amp; mobile apps, and isolated public_html hosting.</p>'
-                '<div class="ws-footer-standards"><a href="/ws-json/ws/v2/posts">REST API v2</a><span>/</span><a href="/readme.html">Docs</a><span>/</span><a href="/license.txt">GPLv2</a><span>/</span><a href="https://github.com/biswakosh/Workshop" target="_blank" rel="noopener noreferrer">GitHub</a></div>'
-                '</div>'
-                '<div class="ws-footer-col"><h3>Platform</h3><ul>'
-                '<li><a href="/#ws-hero">Framework Overview</a></li>'
-                '<li><a href="/#framework-slideshow">Facilities Slideshow</a></li>'
-                '<li><a href="/#framework-pillars">Architecture Matrix</a></li>'
-                '<li><a href="/ws-admin/">Admin Dashboard</a></li>'
-                '</ul></div>'
-                '<div class="ws-footer-col"><h3>Developer</h3><ul>'
-                '<li><a href="/ws-admin/app-studio">App Studio</a></li>'
-                '<li><a href="/ws-admin/database">6-Engine SQL Studio</a></li>'
-                '<li><a href="/ws-admin/public-html">public_html cPanel</a></li>'
-                '<li><a href="/ws-admin/baas-models">BaaS Data Models</a></li>'
-                '</ul></div>'
-                '<div class="ws-footer-col"><h3>Operations</h3><ul>'
-                '<li><a href="/ws-admin/site-editor">Full Site Editor</a></li>'
-                '<li><a href="/ws-admin/themes">Theme Directory</a></li>'
-                '<li><a href="/ws-admin/security">WAF Security Shield</a></li>'
-                '<li><a href="/ws-admin/update-core">OTA System Updates</a></li>'
-                '</ul></div>'
-                '</div><div class="ws-footer-bottom">'
-                '<span>Workshop Framework &amp; CMS · High-Speed Polyglot Platform</span>'
-                '<div><a href="https://github.com/biswakosh/Workshop" target="_blank" rel="noopener noreferrer">GitHub</a> · <a href="/readme.html">Documentation</a> · <a href="/ws-admin/">Control Panel</a></div>'
-                '</div></div>'
-            )
-        if not part_raw:
-            return ""
-        inner = _render_block_template(part_raw, theme_dir, theme_slug, site_ctx, query, single_post, depth + 1)
-        if slug == "header":
-            hdr_img = str(get_option("ws_custom_header_image", "")).strip()
-            banner = f'<div class="ws-custom-header-banner"><img src="{esc_url(hdr_img)}" alt="Header" /></div>' if hdr_img else ""
-            return f'<header class="ws-header-wrap">{inner}</header>{banner}'
-        if slug == "footer":
-            return f'<footer class="ws-footer-wrap">{inner}</footer>'
-        return inner
+            inner = _render_block_template(part_raw, theme_dir, theme_slug, site_ctx, query, single_post, depth + 1)
+            if slug == "header":
+                hdr_img = str(get_option("ws_custom_header_image", "")).strip()
+                banner = f'<div class="ws-custom-header-banner"><img src="{esc_url(hdr_img)}" alt="Header" /></div>' if hdr_img else ""
+                return f'<header class="ws-header-wrap">{inner}</header>{banner}'
+            if slug == "footer":
+                return f'<footer class="ws-footer-wrap">{inner}</footer>'
+            return inner
+        return ""
 
     out = re.sub(r"<!--\s*wp:template-part\s+(\{.*?\})\s*/-->", _tpl_part, raw_html, flags=re.DOTALL)
 
@@ -2199,24 +1094,9 @@ def _render_block_template(
         f'<p class="wp-block-site-tagline">{tagline}</p>',
         out,
     )
-    def _render_site_logo_block() -> str:
-        raw_logo = str(logo_url or "").strip()
-        resolved_exists = False
-        if raw_logo.startswith(("http://", "https://", "data:image/")):
-            resolved_exists = True
-        elif raw_logo.startswith(("/ws-content/", "/wp-content/")):
-            rel = raw_logo.split("/ws-content/", 1)[-1] if "/ws-content/" in raw_logo else raw_logo.split("/wp-content/", 1)[-1]
-            cand = (ws_config.WS_CONTENT_DIR / rel).resolve()
-            resolved_exists = str(cand).startswith(str(ws_config.WS_CONTENT_DIR.resolve())) and cand.is_file()
-        elif raw_logo.startswith(("/ws-admin/", "/assets/", "/public/")):
-            rel = raw_logo.lstrip("/")
-            resolved_exists = (ws_config.BASE_DIR / rel).is_file() or (ws_config.BASE_DIR / "public" / rel).is_file()
-        src = raw_logo if resolved_exists else "/ws-admin/images/workshop-logo.png"
-        return f'<a href="/" class="ws-site-logo" aria-label="{site_title} Home"><img src="{esc_url(src)}" alt="{site_title}" /></a>'
-
     out = re.sub(
         r"<!--\s*wp:site-logo(?:\s+\{.*?\})?\s*/-->",
-        lambda _m: _render_site_logo_block(),
+        f'<a href="/" class="ws-site-logo"><img src="{esc_url(logo_url)}" alt="{site_title}" style="height:40px;width:40px;object-fit:contain;border-radius:6px;" /></a>' if logo_url else "",
         out,
     )
     out = re.sub(
@@ -2314,14 +1194,9 @@ def render_frontend_page(
     current_user: Optional[dict[str, Any]] = None,
     single_post: Optional[dict[str, Any]] = None,
     archive_title: str = "",
-    preview_theme: str = "",
 ) -> str:
     """Render any public frontend view using the active Theme (Native, Block Theme, or Classic PHP Theme)."""
     theme_slug = get_option("stylesheet", ws_config.WS_DEFAULT_THEME)
-    if preview_theme and re.fullmatch(r"[a-zA-Z0-9_-]+", preview_theme):
-        cand_dir = _themes_root() / preview_theme
-        if cand_dir.is_dir():
-            theme_slug = preview_theme
     theme_dir = _themes_root() / theme_slug
     if not theme_dir.exists():
         theme_slug = ws_config.WS_DEFAULT_THEME
@@ -2407,12 +1282,7 @@ def render_frontend_page(
         body_html = f"<main class='wp-block-group'><h1>{esc_html(site_title)}</h1><p>No template found in theme {esc_html(theme_slug)}.</p></main>"
 
     theme_css = _compile_theme_json_css(theme_dir, theme_slug)
-    style_css_path = theme_dir / "style.css"
-    style_link = ""
-    if style_css_path.exists():
-        st = style_css_path.stat()
-        ver = f"{int(st.st_mtime)}_{st.st_size}"
-        style_link = f'<link rel="stylesheet" href="/ws-content/themes/{esc_attr(theme_slug)}/style.css?ver={ver}" />'
+    style_link = f'<link rel="stylesheet" href="/ws-content/themes/{esc_attr(theme_slug)}/style.css" />' if (theme_dir / "style.css").exists() else ""
     extra_head = "\n".join(str(x) for x in do_action("ws_head")) + "\n" + render_enqueued_head_assets()
     extra_footer = "\n".join(str(x) for x in do_action("ws_footer")) + "\n" + render_enqueued_footer_assets()
 
@@ -2423,10 +1293,9 @@ def render_frontend_page(
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{esc_html(page_title)}</title>
   <meta name="description" content="{esc_attr(tagline)}" />
-  <link rel="icon" type="image/png" href="/ws-admin/images/workshop-logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <style>{theme_css}</style>
   {style_link}
   {extra_head}

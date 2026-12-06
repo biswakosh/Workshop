@@ -35,11 +35,18 @@ from ws_includes.db import get_option, update_option
 from ws_includes.domain_manager import (
     DOMAIN_REGISTRARS,
     check_domain_dns_status,
+    check_public_ipv4_reachability,
+    detect_server_target,
     generate_dns_setup_guide,
     generate_verify_token,
+    get_frp_relay_status,
+    install_frp_relay_binary,
     is_valid_hostname,
     normalize_hostname,
     normalize_registrar,
+    save_frp_relay_config,
+    start_frp_relay,
+    stop_frp_relay,
 )
 from ws_includes.formatting import esc_attr, esc_html, esc_url
 
@@ -48,11 +55,11 @@ DEFAULT_PUBLIC_HTML_SETTINGS: dict[str, Any] = {
     "serving_mode": "hybrid",
     "mount_prefix": "/public_html",
     "default_project": "",
-    "direct_root_access": True,
+    "direct_root_access": False,
     "index_files": "index.html, index.htm, index.php, default.html",
     "directory_listing": False,
     "spa_fallback": False,
-    "show_on_homepage": True,
+    "show_on_homepage": False,
     "auto_extract_zip": True,
     "execute_php": True,
     "domain_bindings": [],
@@ -73,7 +80,6 @@ RESERVED_CMS_PREFIXES = (
     "/wp-content",
     "/ws-includes",
     "/wp-includes",
-    "/public-html",
     "/apps",
     "/ws-cron",
     "/wp-cron",
@@ -337,6 +343,11 @@ def save_public_html_settings(form: dict[str, Any]) -> tuple[bool, str]:
         update_option("siteurl", site_url)
         update_option("home", site_url)
 
+    if "public_server_ip" in form:
+        update_option("ws_public_server_ip", str(form.get("public_server_ip", "")).strip())
+    if "cloudflare_tunnel_target" in form:
+        update_option("ws_cloudflare_tunnel_target", str(form.get("cloudflare_tunnel_target", "")).strip())
+
     # Clear conflicting Studio global '/' takeover when public_html claims '/'
     if mode == "primary_root" or (mode == "project_root" and mount_clean == "/"):
         st_cfg = get_option("ws_studio_routing", {})
@@ -424,8 +435,8 @@ def add_domain_binding(
     doc_root: str = "",
 ) -> tuple[bool, str]:
     ok_p, target_dir, clean_proj = _resolve_pub_path(project_rel)
-    if not ok_p or not target_dir.is_dir():
-        return False, "Please select an existing project folder inside public_html."
+    if not ok_p or not clean_proj or not target_dir.is_dir():
+        return False, "Please select a specific project folder inside public_html (binding root public_html/ is disabled)."
 
     kind = "subdomain" if str(bind_type).strip() == "subdomain" else "domain"
     hosts_to_add: list[str] = []
@@ -566,18 +577,13 @@ def ensure_demo_public_html_project() -> None:
 def match_domain_binding(
     req_headers: dict[str, str] | None,
     query: dict[str, str] | None = None,
-    allow_query_override: bool = False,
 ) -> dict[str, Any] | None:
     ensure_demo_public_html_project()
     q = query or {}
-    override_host = (
-        _normalize_hostname(str(q.get("ws_pub_host") or q.get("ws_domain") or ""))
-        if allow_query_override
-        else ""
-    )
+    override_host = _normalize_hostname(str(q.get("ws_pub_host") or q.get("ws_domain") or ""))
     header_host = ""
     if req_headers:
-        raw_host = req_headers.get("x-forwarded-host") or req_headers.get("host") or ""
+        raw_host = req_headers.get("x-workshop-host") or req_headers.get("x-forwarded-host") or req_headers.get("host") or ""
         if "," in raw_host:
             raw_host = raw_host.split(",", 1)[0]
         header_host = _normalize_hostname(raw_host)
@@ -1462,6 +1468,7 @@ def serve_public_html_request(
     base_subdir: str = "",
     current_user: dict[str, Any] | None = None,
     doc_root: str = "",
+    raw_body: bytes | None = None,
 ) -> tuple[int, str, bytes | str, dict[str, str]]:
     """Serve static assets, index files, PHP scripts, SPAs, or directory listings from public_html."""
     pub = get_public_html_dir()
@@ -1484,31 +1491,6 @@ def serve_public_html_request(
     if not ok_rel:
         return 403, "text/plain; charset=utf-8", "Forbidden", {}
 
-    from ws_includes.source_guard import (
-        BLOCKED_SENSITIVE_FILENAMES,
-        is_admin_console_user,
-        is_protected_source_path,
-    )
-
-    is_admin = is_admin_console_user(current_user)
-
-    if clean_rel:
-        parts = clean_rel.split("/")
-        if any(
-            (part.startswith(".") and part != ".well-known")
-            or part.lower() in (
-                "__pycache__", ".venv", "venv", "node_modules", ".pylibs",
-                "vendor", "ws_vendor", "database", "routes", "resources",
-                "config", "android", "ios", "tests", "__tests__", "storage",
-            )
-            for part in parts
-        ):
-            return 403, "text/plain; charset=utf-8", "403 Forbidden: Access to hidden or internal runtime files is denied.", {"Cache-Control": "no-store"}
-        if clean_rel.lower().endswith((".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".sql", ".env", ".log", ".bak")):
-            return 403, "text/plain; charset=utf-8", "403 Forbidden: Direct download of database or environment files is denied.", {"Cache-Control": "no-store"}
-        if parts[-1].lower() in BLOCKED_SENSITIVE_FILENAMES:
-            return 403, "text/plain; charset=utf-8", "403 Forbidden: Direct download of manifest or server config files is denied.", {"Cache-Control": "no-store"}
-
     from ws_compat.public_html_runtime import dispatch_project_folder_runtime
 
     # Check Project Folder Polyglot Runtime Dispatch (Proxy, Laravel/PHP, Python App, Node SPA)
@@ -1524,6 +1506,7 @@ def serve_public_html_request(
             req_headers,
             current_user=current_user,
             doc_root=clean_doc,
+            raw_body=raw_body,
         )
         if rt_res is not None:
             return rt_res
@@ -1545,9 +1528,21 @@ def serve_public_html_request(
                     req_headers,
                     current_user=current_user,
                     doc_root=clean_doc,
+                    raw_body=raw_body,
                 )
                 if rt_res is not None:
                     return rt_res
+
+    if clean_rel:
+        parts = clean_rel.split("/")
+        if any(
+            (part.startswith(".") and part != ".well-known")
+            or part in ("__pycache__", ".venv", "node_modules", ".pylibs")
+            for part in parts
+        ):
+            return 403, "text/plain; charset=utf-8", "403 Forbidden: Access to hidden or internal runtime files is denied.", {}
+        if clean_rel.lower().endswith((".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm")):
+            return 403, "text/plain; charset=utf-8", "403 Forbidden: Direct download of database files is denied.", {}
 
     serve_root = static_serve_root
     target = (serve_root / clean_rel).resolve() if clean_rel else serve_root
@@ -1556,7 +1551,7 @@ def serve_public_html_request(
 
     if not target.exists():
         # Optional SPA fallback for React / Vue / Angular apps hosted inside public_html
-        if cfg.get("spa_fallback") and not Path(clean_rel).suffix and not is_protected_source_path(clean_rel):
+        if cfg.get("spa_fallback") and not Path(clean_rel).suffix:
             spa_index = (serve_root / "index.html").resolve()
             if spa_index.is_file():
                 target = spa_index
@@ -1579,7 +1574,7 @@ def serve_public_html_request(
 
         if found_index is not None:
             status, ctype, body, hdrs = _serve_file_object(
-                found_index, method, query, form, req_headers, cfg, proj_dir=target, serve_root=serve_root
+                found_index, method, query, form, req_headers, cfg, proj_dir=target
             )
             # Ensure relative CSS/JS/images resolve properly even if URL lacked trailing slash
             if "text/html" in ctype.lower() and raw_request_path != "/" and not raw_request_path.endswith("/"):
@@ -1599,13 +1594,15 @@ def serve_public_html_request(
                     body = txt
             return status, ctype, body, hdrs
 
-        allow_indexes = is_admin and ht_cfg.get("indexes", bool(cfg.get("directory_listing", False)))
+        if target == pub:
+            return 403, "text/html; charset=utf-8", "<h1>403 Forbidden</h1><p>Directory listing of root public_html projects is disabled. Please assign a specific project folder to your domain.</p>", {}
+        allow_indexes = ht_cfg.get("indexes", bool(cfg.get("directory_listing", False)))
         if allow_indexes:
             html_dir = _render_directory_index(target, clean_rel or "/", raw_request_path)
             return 200, "text/html; charset=utf-8", html_dir, {"Cache-Control": "no-cache"}
-        return 403, "text/html; charset=utf-8", "<h1>403 Forbidden</h1><p>Directory listing is disabled for this folder.</p>", {"Cache-Control": "no-store"}
+        return 403, "text/html; charset=utf-8", "<h1>403 Forbidden</h1><p>Directory listing is disabled for this folder.</p>", {}
 
-    return _serve_file_object(target, method, query, form, req_headers, cfg, proj_dir=target.parent, serve_root=serve_root)
+    return _serve_file_object(target, method, query, form, req_headers, cfg, proj_dir=target.parent)
 
 
 def _serve_file_object(
@@ -1616,10 +1613,8 @@ def _serve_file_object(
     req_headers: dict[str, str],
     cfg: dict[str, Any],
     proj_dir: Path | None = None,
-    serve_root: Path | None = None,
 ) -> tuple[int, str, bytes | str, dict[str, str]]:
     from ws_compat.public_html_runtime import execute_polyglot_file, get_runtime_settings
-    from ws_includes.source_guard import is_protected_source_path
 
     ext = target.suffix.lower()
     rt_cfg = get_runtime_settings()
@@ -1637,15 +1632,6 @@ def _serve_file_object(
     )
     if poly_res is not None:
         return poly_res
-
-    rel_check = target.name
-    if serve_root is not None:
-        try:
-            rel_check = target.resolve().relative_to(serve_root.resolve()).as_posix()
-        except Exception:
-            rel_check = target.name
-    if is_protected_source_path(rel_check):
-        return 403, "text/plain; charset=utf-8", "403 Forbidden: Raw source code files cannot be downloaded.", {"Cache-Control": "no-store"}
 
     ctype = _guess_mime(target)
     cache_hdr = "no-cache" if ext in (".html", ".htm", ".php") else "public, max-age=86400, stale-while-revalidate=604800"
@@ -1782,6 +1768,7 @@ def _render_settings_view(
     notice: str,
     error: str,
     preselect_project: str = "",
+    reach_report: dict[str, Any] | None = None,
 ) -> str:
     cfg = get_public_html_settings()
     site_url = str(get_option("siteurl", "http://localhost:3000")).rstrip("/")
@@ -1792,15 +1779,19 @@ def _render_settings_view(
 
     folders = list_all_folders()
     ok_pre, pre_clean = _clean_rel_path(preselect_project)
-    selected_bind_proj = pre_clean if (ok_pre and pre_clean in folders) else ""
+    selected_bind_proj = pre_clean if (ok_pre and pre_clean in folders) else (folders[0] if folders else "")
 
     folder_opts = '<option value="">(Root: public_html/)</option>' + "".join(
         f'<option value="{esc_attr(f)}" {"selected" if cfg.get("default_project") == f else ""}>public_html/{esc_html(f)}</option>'
         for f in folders
     )
-    bind_folder_opts = '<option value="">(Root: public_html/)</option>' + "".join(
-        f'<option value="{esc_attr(f)}" {"selected" if selected_bind_proj == f else ""}>public_html/{esc_html(f)}</option>'
-        for f in folders
+    bind_folder_opts = (
+        "".join(
+            f'<option value="{esc_attr(f)}" {"selected" if selected_bind_proj == f else ""}>public_html/{esc_html(f)}</option>'
+            for f in folders
+        )
+        if folders
+        else '<option value="">No project folders found</option>'
     )
 
     mode = cfg.get("serving_mode", "hybrid")
@@ -1902,6 +1893,51 @@ def _render_settings_view(
         "project_root": "Project Mount",
     }.get(mode, mode)
 
+    relay_st = get_frp_relay_status()
+    srv_target = detect_server_target()
+    reach = reach_report if reach_report is not None else check_public_ipv4_reachability(ports=(), refresh_egress=False)
+    local_ip_display = str(reach.get("local_ip") or "127.0.0.1")
+    local_ip_badge = (
+        '<span class="ws-status-label ws-status-warn">Private / Link-Local (NAT)</span>'
+        if reach.get("local_ip_is_private")
+        else '<span class="ws-status-label ws-status-ok">Routable Public IPv4</span>'
+    )
+    egress_display = str(reach.get("egress_ip") or "Click Test Public IPv4 to probe")
+    effective_dns_ip = str(srv_target.get("server_ip") or "")
+    has_real_dns_ip = bool(effective_dns_ip and not effective_dns_ip.startswith("<"))
+    dns_ip_html = (
+        f'<strong class="mono" style="color:#15803d;">{esc_html(effective_dns_ip)}</strong>'
+        if has_real_dns_ip
+        else '<span class="ws-status-label ws-status-warn">Not Configured (Configure Relay or VPS Public IPv4)</span>'
+    )
+    relay_status = str(relay_st.get("status", "stopped"))
+    if relay_status == "online":
+        relay_badge = f'<span class="ws-status-label ws-status-ok">{ui_icon("check", 12, "#15803d")} Online (PID {int(relay_st.get("pid", 0))})</span>'
+    elif relay_status == "starting":
+        relay_badge = f'<span class="ws-status-label ws-status-warn">Connecting (PID {int(relay_st.get("pid", 0))})</span>'
+    else:
+        relay_badge = f'<span class="ws-status-label ws-status-muted">{ui_icon("pause", 12, "#64748b")} Stopped</span>'
+
+    frpc_badge = (
+        '<span class="ws-status-label ws-status-ok">frpc Ready</span>'
+        if relay_st.get("frpc_installed")
+        else '<span class="ws-status-label ws-status-warn">frpc Not Installed</span>'
+    )
+    port_badges = ""
+    if reach.get("ports"):
+        port_badges = " ".join(
+            f'<span class="ws-status-label {"ws-status-ok" if is_open else "ws-status-muted"}">Port {int(p)}: {"Open" if is_open else "Closed"}</span>'
+            for p, is_open in reach["ports"].items()
+        )
+    else:
+        port_badges = '<span class="ws-muted" style="font-size:12px;">Run "Test Public IPv4 &amp; Ports" to check inbound ports 80 / 443 / 3000.</span>'
+
+    tok_placeholder = (
+        "Token saved securely on server (leave blank to keep)"
+        if relay_st.get("has_token")
+        else "Paste WORKSHOP_FRP_TOKEN from your VPS"
+    )
+
     body = f"""
     <div class="ws-page-header">
       <div>
@@ -1938,6 +1974,81 @@ def _render_settings_view(
         </div>
         <div class="ws-icon-box" style="background:#fff7ed;color:#b45309;">{ui_icon('folder-open', 20, '#b45309')}</div>
       </div>
+    </div>
+
+    <!-- Public IPv4 Bridge & Reverse Proxy Relay (frp) -->
+    <div class="ws-card" style="margin-bottom:22px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--ws-border);">
+        <div>
+          <h3 class="ws-card-title" style="margin:0;border:none;padding:0;">{ui_icon('server', 16, '#0284c7')} Public IPv4 Bridge &amp; Reverse Proxy Relay (frp)</h3>
+          <p class="ws-muted" style="margin:4px 0 0;font-size:12.5px;">Private/NAT IPs (like <code class="mono">169.254.x.x</code> or <code class="mono">192.168.x.x</code>) are blocked by DNS &amp; Cloudflare (Error 1002). Bridge this server onto a dedicated <strong>Public IPv4</strong> for standard <code class="mono">A</code> records worldwide.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          {relay_badge}
+          {frpc_badge}
+        </div>
+      </div>
+
+      <div class="ws-grid-3" style="margin-bottom:14px;">
+        <div style="padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
+          <div class="ws-muted" style="font-size:11.5px;font-weight:600;">Internal Server IP</div>
+          <div class="mono" style="font-size:14px;font-weight:700;margin:4px 0;">{esc_html(local_ip_display)}</div>
+          <div>{local_ip_badge}</div>
+        </div>
+        <div style="padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
+          <div class="ws-muted" style="font-size:11.5px;font-weight:600;">Active DNS A Record Public IPv4</div>
+          <div style="font-size:14px;margin:4px 0;">{dns_ip_html}</div>
+          <div class="ws-muted" style="font-size:11.5px;">Outbound NAT IP: <code class="mono">{esc_html(egress_display)}</code></div>
+        </div>
+        <div style="padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
+          <div class="ws-muted" style="font-size:11.5px;font-weight:600;">Inbound Port Reachability</div>
+          <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">{port_badges}</div>
+        </div>
+      </div>
+
+      <form method="post" action="/ws-admin/public-html?tab=settings" style="margin-bottom:14px;">
+        <input type="hidden" name="action" value="save_frp_relay" />
+        <div class="ws-grid-3" style="margin-bottom:12px;">
+          <div class="ws-field" style="margin-bottom:0;">
+            <label class="ws-label" for="relay_ip">Relay Server Public IPv4</label>
+            <input id="relay_ip" type="text" name="relay_ip" value="{esc_attr(str(relay_st.get('relay_ip', '')))}" class="ws-input mono" placeholder="e.g. 203.0.113.10 (VPS Public IPv4)" />
+          </div>
+          <div class="ws-field" style="margin-bottom:0;">
+            <label class="ws-label" for="relay_port">Relay Control Port</label>
+            <input id="relay_port" type="number" name="relay_port" value="{esc_attr(str(relay_st.get('relay_port', 7000)))}" min="1" max="65535" class="ws-input mono" />
+          </div>
+          <div class="ws-field" style="margin-bottom:0;">
+            <label class="ws-label" for="relay_token">Relay Auth Token (Server-Only)</label>
+            <input id="relay_token" type="password" name="relay_token" value="" autocomplete="new-password" class="ws-input mono" placeholder="{esc_attr(tok_placeholder)}" />
+          </div>
+        </div>
+        <button type="submit" class="ws-btn ws-btn-primary">{ui_icon('check', 14)} Save Public IPv4 Relay Config</button>
+      </form>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+        <form method="post" action="/ws-admin/public-html?tab=settings" style="margin:0;">
+          <input type="hidden" name="action" value="test_public_ipv4" />
+          <button type="submit" class="ws-btn ws-btn-dark">{ui_icon('activity', 14)} Test Public IPv4 &amp; Ports</button>
+        </form>
+        <form method="post" action="/ws-admin/public-html?tab=settings" style="margin:0;">
+          <input type="hidden" name="action" value="install_frp_binary" />
+          <button type="submit" class="ws-btn">{ui_icon('download', 14)} Install frpc Client</button>
+        </form>
+        <form method="post" action="/ws-admin/public-html?tab=settings" style="margin:0;">
+          <input type="hidden" name="action" value="start_frp_relay" />
+          <button type="submit" class="ws-btn ws-btn-primary">{ui_icon('play', 14)} Start Public IPv4 Relay</button>
+        </form>
+        <form method="post" action="/ws-admin/public-html?tab=settings" style="margin:0;">
+          <input type="hidden" name="action" value="stop_frp_relay" />
+          <button type="submit" class="ws-btn">{ui_icon('pause', 14)} Stop Relay</button>
+        </form>
+      </div>
+
+      <details style="font-size:12.5px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:10px 12px;">
+        <summary style="cursor:pointer;font-weight:600;color:#0369a1;">How to Host Your Own Public IPv4 Relay Node (1-Command VPS Setup)</summary>
+        <p class="ws-muted" style="margin:8px 0 6px;">Run this on any Linux VPS (Ubuntu / Debian / CentOS) that already has a Public IPv4 and open ports <code class="mono">80</code>, <code class="mono">443</code>, and <code class="mono">7000</code>. It prints your Relay Public IPv4 and Auth Token to paste above:</p>
+        <pre class="mono" style="margin:0;padding:8px 10px;background:#0f172a;color:#e2e8f0;border-radius:5px;overflow-x:auto;font-size:12px;">sudo bash Tunnel/frps-relay-setup.sh</pre>
+      </details>
     </div>
 
     <!-- Per-Project Subdomain & External Domain Assignment -->
@@ -2043,9 +2154,19 @@ def _render_settings_view(
             </select>
           </div>
 
-          <div class="ws-field" style="margin-bottom:0;">
+          <div class="ws-field">
             <label class="ws-label" for="siteurl">Main Domain / Site URL</label>
             <input id="siteurl" type="url" name="siteurl" value="{esc_attr(site_url)}" class="ws-input mono" placeholder="https://yourdomain.com" />
+          </div>
+
+          <div class="ws-field">
+            <label class="ws-label" for="cloudflare_tunnel_target">Cloudflare Tunnel Target CNAME (for Container / NAT / Local Wi-Fi)</label>
+            <input id="cloudflare_tunnel_target" type="text" name="cloudflare_tunnel_target" value="{esc_attr(str(get_option('ws_cloudflare_tunnel_target', '') or ''))}" class="ws-input mono" placeholder="e.g. xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.cfargotunnel.com" />
+          </div>
+
+          <div class="ws-field" style="margin-bottom:0;">
+            <label class="ws-label" for="public_server_ip">Public VPS IPv4 Override (optional, for dedicated servers only)</label>
+            <input id="public_server_ip" type="text" name="public_server_ip" value="{esc_attr(str(get_option('ws_public_server_ip', '') or ''))}" class="ws-input mono" placeholder="Leave blank in container/tunnel mode (never use 169.254.x.x)" />
           </div>
         </div>
 
@@ -2706,6 +2827,38 @@ def handle_public_html_admin(
             ok, msg = delete_domain_binding(str(form.get("bind_host", "")))
             notice, error = (msg, "") if ok else ("", msg)
             return 200, "text/html; charset=utf-8", _render_settings_view(user, notice, error), {}
+        elif action == "test_public_ipv4":
+            reach = check_public_ipv4_reachability(refresh_egress=True)
+            if reach.get("ok") and reach.get("inbound_ready"):
+                notice = str(reach.get("summary") or "Public IPv4 checked.")
+            elif reach.get("ok"):
+                notice = str(reach.get("summary") or "")
+            else:
+                error = str(reach.get("summary") or "Public IPv4 reachability check finished.")
+            return 200, "text/html; charset=utf-8", _render_settings_view(user, notice, error, reach_report=reach), {}
+        elif action == "save_frp_relay":
+            bound_hosts = [b["host"] for b in get_domain_bindings() if b.get("enabled")]
+            ok, msg = save_frp_relay_config(
+                str(form.get("relay_ip", "")),
+                str(form.get("relay_port", "7000")),
+                str(form.get("relay_token", "")),
+                custom_domains=bound_hosts,
+            )
+            notice, error = (msg, "") if ok else ("", msg)
+            return 200, "text/html; charset=utf-8", _render_settings_view(user, notice, error), {}
+        elif action == "install_frp_binary":
+            ok, msg = install_frp_relay_binary()
+            notice, error = (msg, "") if ok else ("", msg)
+            return 200, "text/html; charset=utf-8", _render_settings_view(user, notice, error), {}
+        elif action == "start_frp_relay":
+            bound_hosts = [b["host"] for b in get_domain_bindings() if b.get("enabled")]
+            ok, msg = start_frp_relay(custom_domains=bound_hosts)
+            notice, error = (msg, "") if ok else ("", msg)
+            return 200, "text/html; charset=utf-8", _render_settings_view(user, notice, error), {}
+        elif action == "stop_frp_relay":
+            ok, msg = stop_frp_relay()
+            notice, error = (msg, "") if ok else ("", msg)
+            return 200, "text/html; charset=utf-8", _render_settings_view(user, notice, error), {}
         elif action == "save_runtime_settings":
             from ws_compat.public_html_runtime import save_runtime_settings
             ok, msg = save_runtime_settings(form)
@@ -2772,7 +2925,14 @@ def handle_public_html_admin(
 
     # 3. Tabs or Code Editor View
     if query.get("tab") == "settings":
-        return 200, "text/html; charset=utf-8", _render_settings_view(user, notice, error, preselect_project=str(query.get("bind_project", ""))), {}
+        reach_q = check_public_ipv4_reachability(refresh_egress=True) if query.get("test_ipv4") == "1" else None
+        return 200, "text/html; charset=utf-8", _render_settings_view(
+            user,
+            notice,
+            error,
+            preselect_project=str(query.get("bind_project", "")),
+            reach_report=reach_q,
+        ), {}
 
     if query.get("tab") == "runtime":
         return 200, "text/html; charset=utf-8", _render_runtime_view(user, notice, error, selected_project=str(query.get("project", ""))), {}

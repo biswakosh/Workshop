@@ -8,6 +8,8 @@ import hashlib
 import json
 import os
 import re
+import select
+import socket
 import sys
 import time
 from email.parser import BytesParser
@@ -18,6 +20,11 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from workshop.urls import dispatch_request
+from ws_compat.public_html_runtime import (
+    ensure_autostart_public_html_services,
+    resolve_ws_proxy_target,
+    stop_all_managed_services,
+)
 from ws_load import load_workshop
 
 COMPRESSIBLE_MIMES = (
@@ -100,11 +107,58 @@ class WorkshopHTTPHandler(BaseHTTPRequestHandler):
         except Exception:
             pass
 
+    def _tunnel_websocket(self, target_host: str, target_port: int, upstream_path: str, raw_query: str) -> None:
+        upstream_uri = upstream_path + (f"?{raw_query}" if raw_query else "")
+        try:
+            upstream = socket.create_connection((target_host, target_port), timeout=10)
+        except OSError as exc:
+            self.send_error(502, f"WebSocket upstream unreachable: {exc}")
+            return
+
+        try:
+            lines = [f"GET {upstream_uri} HTTP/1.1"]
+            for k, v in self.headers.items():
+                lines.append(f"{k}: {v}")
+            handshake = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1", errors="ignore")
+            upstream.sendall(handshake)
+            upstream.settimeout(None)
+            self.connection.settimeout(None)
+            self.close_connection = True
+
+            sockets = [self.connection, upstream]
+            while True:
+                readable, _, exceptional = select.select(sockets, [], sockets, 60.0)
+                if exceptional:
+                    break
+                if not readable:
+                    continue
+                for sock in readable:
+                    data = sock.recv(65536)
+                    if not data:
+                        return
+                    dst = upstream if sock is self.connection else self.connection
+                    dst.sendall(data)
+        except OSError:
+            pass
+        finally:
+            try:
+                upstream.close()
+            except Exception:
+                pass
+
     def _handle(self, method: str) -> None:
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
         qs = parse_qs(parsed.query, keep_blank_values=True)
         query = {k: v[0] if len(v) == 1 else v for k, v in qs.items()}
+        req_headers = {k.lower(): v for k, v in self.headers.items()}
+
+        if method == "GET" and req_headers.get("upgrade", "").lower() == "websocket":
+            ws_target = resolve_ws_proxy_target(path, query, req_headers)
+            if ws_target is not None:
+                t_host, t_port, t_path = ws_target
+                self._tunnel_websocket(t_host, t_port, t_path, parsed.query)
+                return
 
         cookies: dict[str, str] = {}
         if "Cookie" in self.headers:
@@ -115,6 +169,7 @@ class WorkshopHTTPHandler(BaseHTTPRequestHandler):
         form: dict[str, Any] = {}
         files: dict[str, dict[str, Any]] = {}
         json_body: dict[str, Any] | None = None
+        raw_body: bytes | None = None
 
         content_len = int(self.headers.get("Content-Length", "0") or 0)
         if content_len > 0:
@@ -131,11 +186,10 @@ class WorkshopHTTPHandler(BaseHTTPRequestHandler):
                 parsed_form = parse_qs(raw_body.decode("utf-8", errors="replace"), keep_blank_values=True)
                 form = {k: v[0] if len(v) == 1 else v for k, v in parsed_form.items()}
 
-        req_headers = {k.lower(): v for k, v in self.headers.items()}
         t0 = time.perf_counter()
         try:
             status, ctype_out, body_out, headers_out = dispatch_request(
-                method, path, query, form, files, json_body, cookies, req_headers
+                method, path, query, form, files, json_body, cookies, req_headers, raw_body=raw_body
             )
         except Exception as exc:
             if sys.stderr is not None:
@@ -202,12 +256,33 @@ class WorkshopHTTPHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         self._handle("POST")
 
+    def do_PUT(self) -> None:
+        self._handle("PUT")
+
+    def do_PATCH(self) -> None:
+        self._handle("PATCH")
+
+    def do_DELETE(self) -> None:
+        self._handle("DELETE")
+
+    def do_OPTIONS(self) -> None:
+        self._handle("OPTIONS")
+
     def do_HEAD(self) -> None:
         self._handle("HEAD")
 
 
 def run_server(host: str = "0.0.0.0", port: int = 3000) -> None:
     boot_workshop()
+    try:
+        started_msgs = ensure_autostart_public_html_services(wait_ready=True)
+        for msg in started_msgs:
+            if sys.stdout is not None:
+                print(f"[Workshop public_html] {msg}", flush=True)
+    except Exception as exc:
+        if sys.stderr is not None:
+            print(f"[Workshop public_html] Auto-start warning: {exc}", flush=True)
+
     server = WorkshopHTTPServer((host, port), WorkshopHTTPHandler)
     if sys.stdout is not None:
         try:
@@ -222,4 +297,6 @@ def run_server(host: str = "0.0.0.0", port: int = 3000) -> None:
                 print("\nShutting down Workshop CMS...", flush=True)
             except Exception:
                 pass
+    finally:
+        stop_all_managed_services()
         server.server_close()

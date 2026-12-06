@@ -261,6 +261,7 @@ def get_project_config(project_rel: str) -> dict[str, Any]:
         "pid": int(item.get("pid", 0) or 0),
         "env_injected": True,
         "db_file": str(item.get("db_file", "")),
+        "auto_start": bool(item.get("auto_start", False)),
     }
 
 
@@ -274,7 +275,7 @@ def save_project_config(project_rel: str, updates: dict[str, Any]) -> tuple[bool
 
     all_cfg = _get_projects_cfg()
     cur = dict(all_cfg.get(clean, {}))
-    for k in ("stack", "entry_file", "start_cmd", "proxy_port", "pid", "db_file"):
+    for k in ("stack", "entry_file", "start_cmd", "proxy_port", "pid", "db_file", "auto_start"):
         if k in updates:
             cur[k] = updates[k]
     all_cfg[clean] = cur
@@ -1017,6 +1018,111 @@ def execute_polyglot_file(
     return None
 
 
+def _is_tcp_listening(host: str, port: int, timeout: float = 0.25) -> bool:
+    if not (1 <= port <= 65535):
+        return False
+    import socket
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def ensure_autostart_public_html_services(wait_ready: bool = True) -> list[str]:
+    """Start any configured auto_start public_html services (or mounted project_root app) on boot."""
+    started: list[str] = []
+    all_cfg = _get_projects_cfg()
+    pub_cfg = get_option("ws_public_html_settings", {}) or {}
+    default_proj = ""
+    if isinstance(pub_cfg, dict) and pub_cfg.get("serving_mode") == "project_root":
+        default_proj = str(pub_cfg.get("default_project") or "").strip()
+
+    candidates: list[str] = []
+    for proj_name, item in all_cfg.items():
+        if isinstance(item, dict) and (item.get("auto_start") or (default_proj and proj_name == default_proj and item.get("start_cmd"))):
+            candidates.append(proj_name)
+
+    for proj_name in candidates:
+        p_cfg = get_project_config(proj_name)
+        port = int(p_cfg.get("proxy_port", 0) or 0)
+        pid = int(p_cfg.get("pid", 0) or 0)
+        if pid and _is_pid_running(pid) and (not port or _is_tcp_listening("127.0.0.1", port)):
+            continue
+        ok, msg = start_project_service(
+            proj_name,
+            start_cmd=p_cfg.get("start_cmd", ""),
+            port=port if (3100 <= port <= 3999) else 0,
+            ensure_db=False,
+        )
+        if ok:
+            started.append(msg)
+            if wait_ready:
+                refreshed = get_project_config(proj_name)
+                rport = int(refreshed.get("proxy_port", 0) or 0)
+                if 3100 <= rport <= 3999:
+                    deadline = time.time() + 8.0
+                    while time.time() < deadline:
+                        if _is_tcp_listening("127.0.0.1", rport):
+                            break
+                        time.sleep(0.2)
+    return started
+
+
+def stop_all_managed_services() -> None:
+    all_cfg = _get_projects_cfg()
+    for proj_name, item in list(all_cfg.items()):
+        pid = int((item or {}).get("pid", 0) or 0)
+        if pid and _is_pid_running(pid):
+            try:
+                stop_project_service(proj_name)
+            except Exception:
+                pass
+
+
+def resolve_ws_proxy_target(
+    path: str,
+    query: dict[str, Any],
+    req_headers: dict[str, str],
+) -> tuple[str, int, str] | None:
+    """Resolve (host, port, upstream_path) when a WebSocket upgrade targets a running public_html app."""
+    from ws_admin.views_public_html import get_public_html_settings, match_domain_binding
+
+    clean_path = "/" + str(path or "").lstrip("/")
+    matched_vhost = match_domain_binding(req_headers, query)
+    target_proj = ""
+    upstream_subpath = clean_path
+
+    if matched_vhost is not None and matched_vhost.get("project"):
+        target_proj = str(matched_vhost.get("project") or "").strip()
+    elif clean_path.startswith("/public_html/"):
+        rest = clean_path[len("/public_html/"):]
+        parts = [p for p in rest.split("/") if p]
+        all_cfg = _get_projects_cfg()
+        for cut in range(len(parts), 0, -1):
+            cand = "/".join(parts[:cut])
+            if cand in all_cfg:
+                target_proj = cand
+                upstream_subpath = "/" + "/".join(parts[cut:])
+                break
+    else:
+        pub_cfg = get_public_html_settings()
+        if pub_cfg.get("serving_mode") == "project_root" and pub_cfg.get("default_project"):
+            target_proj = str(pub_cfg.get("default_project") or "").strip()
+            mount = str(pub_cfg.get("mount_prefix") or "/")
+            if mount != "/" and clean_path.startswith(mount):
+                upstream_subpath = "/" + clean_path[len(mount):].lstrip("/")
+
+    if not target_proj:
+        return None
+    p_cfg = get_project_config(target_proj)
+    port = int(p_cfg.get("proxy_port", 0) or 0)
+    pid = int(p_cfg.get("pid", 0) or 0)
+    if 3100 <= port <= 3999 and ((pid and _is_pid_running(pid)) or _is_tcp_listening("127.0.0.1", port)):
+        return ("127.0.0.1", port, upstream_subpath or "/")
+    return None
+
+
 def proxy_project_request(
     project_rel: str,
     subpath: str,
@@ -1024,19 +1130,40 @@ def proxy_project_request(
     query: dict[str, Any],
     form: dict[str, Any],
     req_headers: dict[str, str],
+    raw_body: bytes | None = None,
 ) -> tuple[int, str, bytes | str, dict[str, str]] | None:
     """If the project has a running managed service on localhost, reverse-proxy to it."""
     p_cfg = get_project_config(project_rel)
     port = int(p_cfg.get("proxy_port", 0) or 0)
     pid = int(p_cfg.get("pid", 0) or 0)
-    if not (3100 <= port <= 3999) or not _is_pid_running(pid):
+    running = (pid and _is_pid_running(pid)) or _is_tcp_listening("127.0.0.1", port)
+    if not running and p_cfg.get("auto_start") and p_cfg.get("start_cmd"):
+        ok_start, _ = start_project_service(
+            project_rel,
+            start_cmd=p_cfg.get("start_cmd", ""),
+            port=port if (3100 <= port <= 3999) else 0,
+            ensure_db=False,
+        )
+        if ok_start:
+            p_cfg = get_project_config(project_rel)
+            port = int(p_cfg.get("proxy_port", 0) or 0)
+            deadline = time.time() + 6.0
+            while time.time() < deadline:
+                if _is_tcp_listening("127.0.0.1", port):
+                    break
+                time.sleep(0.2)
+            running = _is_tcp_listening("127.0.0.1", port)
+    if not (3100 <= port <= 3999) or not running:
         return None
 
     qs_parts = []
     for k, v in query.items():
         if k in ("ws_pub_host", "ws_domain", "ws_app_host", "ws_sub"):
             continue
-        if not isinstance(v, list):
+        if isinstance(v, list):
+            for item in v:
+                qs_parts.append(f"{quote(str(k))}={quote(str(item))}")
+        else:
             qs_parts.append(f"{quote(str(k))}={quote(str(v))}")
     qs = "&".join(qs_parts)
     clean_sub = "/" + subpath.lstrip("/")
@@ -1044,18 +1171,36 @@ def proxy_project_request(
     body_bytes: bytes | None = None
     headers_out: dict[str, str] = {"X-Forwarded-Proto": "http"}
     if req_headers:
-        for hk in ("accept", "authorization", "x-forwarded-host", "host"):
+        for hk in (
+            "accept",
+            "accept-language",
+            "authorization",
+            "content-type",
+            "cookie",
+            "origin",
+            "referer",
+            "user-agent",
+            "x-forwarded-host",
+            "host",
+        ):
             if req_headers.get(hk):
                 headers_out[hk] = str(req_headers[hk])
-    if method.upper() in ("POST", "PUT", "PATCH") and form:
+    if raw_body is not None and method.upper() in ("POST", "PUT", "PATCH", "DELETE"):
+        body_bytes = raw_body
+    elif method.upper() in ("POST", "PUT", "PATCH") and form:
         body_bytes = "&".join(f"{quote(str(k))}={quote(str(v))}" for k, v in form.items() if not isinstance(v, list)).encode("utf-8")
         headers_out["Content-Type"] = "application/x-www-form-urlencoded"
 
     req = urllib.request.Request(target_url, data=body_bytes, headers=headers_out, method=method.upper())
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=30) as resp:
             ctype = resp.headers.get("Content-Type", "text/html; charset=utf-8")
-            return resp.status, ctype, resp.read(), {"Cache-Control": "no-cache"}
+            resp_hdrs: dict[str, str] = {"Cache-Control": resp.headers.get("Cache-Control", "no-cache")}
+            for rk in ("Set-Cookie", "ETag", "Last-Modified"):
+                rv = resp.headers.get(rk)
+                if rv:
+                    resp_hdrs[rk] = rv
+            return resp.status, ctype, resp.read(), resp_hdrs
     except urllib.error.HTTPError as he:
         return he.code, he.headers.get("Content-Type", "text/html; charset=utf-8"), he.read(), {}
     except Exception as exc:
@@ -1072,6 +1217,7 @@ def dispatch_project_folder_runtime(
     req_headers: dict[str, str],
     current_user: Optional[dict[str, Any]] = None,
     doc_root: str = "",
+    raw_body: bytes | None = None,
 ) -> tuple[int, str, bytes | str, dict[str, str]] | None:
     """
     Dispatch HTTP requests targeting a project folder inside `public_html` when a
@@ -1084,7 +1230,7 @@ def dispatch_project_folder_runtime(
     enabled = cfg_rt.get("enabled_languages", {})
 
     # 1. Active Managed Background Proxy Service (Express, Next.js, FastAPI, Go, etc.)
-    proxied = proxy_project_request(clean_proj, subpath, method, query, form, req_headers)
+    proxied = proxy_project_request(clean_proj, subpath, method, query, form, req_headers, raw_body=raw_body)
     if proxied is not None:
         return proxied
 
@@ -1121,12 +1267,6 @@ def dispatch_project_folder_runtime(
 
     # 4. Node/Vite/React compiled SPA (`doc_root`, `dist/`, `build/`, `out/`, `public/`)
     if stack in ("nodejs-spa", "nodejs") and (clean_dr or not (proj_dir / "index.html").is_file()):
-        from ws_includes.source_guard import is_protected_source_path
-
-        rel = subpath.lstrip("/") or "index.html"
-        if subpath.lstrip("/") and is_protected_source_path(rel):
-            return 403, "text/plain; charset=utf-8", "403 Forbidden: Raw source or configuration files cannot be downloaded.", {"Cache-Control": "no-store"}
-
         candidate_dirs = [clean_dr] if clean_dr else []
         for d in ("dist", "build", "out", "public"):
             if d not in candidate_dirs:
@@ -1134,16 +1274,11 @@ def dispatch_project_folder_runtime(
         for build_dir_name in candidate_dirs:
             bdir = (proj_dir / build_dir_name).resolve()
             if _is_within(bdir, proj_dir) and (bdir / "index.html").is_file():
+                rel = subpath.lstrip("/") or "index.html"
                 cand = (bdir / rel).resolve()
                 if not _is_within(cand, bdir) or not cand.is_file():
                     cand = (bdir / "index.html").resolve()
                 if cand.is_file():
-                    try:
-                        cand_rel = cand.relative_to(bdir).as_posix()
-                    except Exception:
-                        cand_rel = cand.name
-                    if is_protected_source_path(cand_rel):
-                        return 403, "text/plain; charset=utf-8", "403 Forbidden: Raw source or configuration files cannot be downloaded.", {"Cache-Control": "no-store"}
                     ext = cand.suffix.lower()
                     ctype, _ = mimetypes.guess_type(str(cand))
                     if ext == ".css":

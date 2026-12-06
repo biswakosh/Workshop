@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <meta name="theme-color" content="#0f766e" />
+  <link rel="manifest" href="/apps/demo-android/manifest.webmanifest" />
+  <title>Pulse Android Hub (Demo) — Android App</title>
+  <style>
+    :root { --bg:#f1f5f9; --shell:#ffffff; --ink:#0f172a; --muted:#475569; --accent:#0f766e; --line:#e2e8f0; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,'Roboto',sans-serif; background:#0f172a; color:var(--ink); min-height:100vh; display:flex; align-items:center; justify-content:center; padding:18px; }
+    .stage { width:100%; max-width:980px; display:grid; grid-template-columns:390px 1fr; gap:24px; align-items:start; }
+    @media (max-width:860px) { body { padding:0; background:var(--bg); display:block; } .stage { grid-template-columns:1fr; gap:0; } .info-col { display:none; } }
+    .phone { background:var(--shell); border-radius:28px; border:8px solid #1e293b; overflow:hidden; box-shadow:0 24px 60px rgba(0,0,0,0.45); }
+    @media (max-width:860px) { .phone { border-radius:0; border:none; min-height:100vh; box-shadow:none; } }
+    .statusbar { background:#0f766e; color:#ecfdf5; font-size:11px; font-weight:600; padding:8px 16px; display:flex; justify-content:space-between; }
+    .appbar { background:#0f766e; color:#fff; padding:12px 16px 16px; display:flex; justify-content:space-between; align-items:center; }
+    .appbar h1 { margin:0; font-size:18px; font-weight:700; }
+    .screen { padding:14px; background:#f8fafc; min-height:500px; display:grid; gap:12px; align-content:start; }
+    .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:14px; }
+    .task-row { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #f1f5f9; }
+    .task-row:last-child { border-bottom:none; padding-bottom:0; }
+    .btn { background:var(--accent); color:#fff; border:none; border-radius:10px; padding:10px 14px; font-weight:600; cursor:pointer; font-size:13px; text-decoration:none; display:inline-block; }
+    .btn-ghost { background:#f1f5f9; color:#0f172a; border:1px solid #cbd5e1; }
+    input, select { width:100%; padding:10px 12px; border:1px solid #cbd5e1; border-radius:10px; font:inherit; font-size:13px; }
+    .info-col { background:#1e293b; color:#e2e8f0; border:1px solid #334155; border-radius:18px; padding:24px; display:grid; gap:16px; }
+    .info-col h2 { margin:0; color:#fff; font-size:20px; }
+    .kv { display:grid; grid-template-columns:130px 1fr; gap:6px 12px; font-size:13px; padding:12px; background:#0f172a; border-radius:12px; border:1px solid #334155; }
+    code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; color:#5eead4; }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <div class="phone">
+      <div class="statusbar">
+        <span>ANDROID 14 · MATERIAL 3</span>
+        <span id="hostBadge">android.workshop.local</span>
+      </div>
+      <div class="appbar">
+        <div>
+          <h1>Pulse Android Hub (Demo)</h1>
+          <div style="font-size:11.5px;opacity:0.88;">Connected via Subdomain &amp; BaaS</div>
+        </div>
+        <button class="btn" style="background:rgba(255,255,255,0.18);padding:6px 10px;font-size:12px;" onclick="loadTasks()">Refresh</button>
+      </div>
+      <div class="screen">
+        <div class="card">
+          <div style="font-size:12px;font-weight:700;color:#0f766e;margin-bottom:8px;">QUICK TASK ENTRY</div>
+          <form onsubmit="addTask(event)" style="display:grid;gap:8px;">
+            <input id="taskTitle" type="text" placeholder="Enter mobile task or field update..." required />
+            <div style="display:flex;gap:8px;">
+              <select id="taskPriority">
+                <option value="High">Priority: High</option>
+                <option value="Normal" selected>Priority: Normal</option>
+                <option value="Low">Priority: Low</option>
+              </select>
+              <button type="submit" class="btn" style="white-space:nowrap;">+ Add</button>
+            </div>
+          </form>
+          <div id="saveNote" style="font-size:12px;color:#475569;margin-top:6px;"></div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong style="font-size:13px;">Synced Android Feed</strong>
+            <span id="syncMode" style="font-size:11.5px;color:#0f766e;font-weight:600;">Connecting...</span>
+          </div>
+          <div id="taskList">Loading mobile tasks...</div>
+        </div>
+
+        <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+          <div style="font-size:12px;color:#475569;">Installable WebAPK &amp; Kotlin Studio Project</div>
+          <a href="/ws-admin/app-studio" class="btn btn-ghost" style="padding:7px 10px;font-size:12px;">Studio Admin</a>
+        </div>
+      </div>
+    </div>
+
+    <aside class="info-col">
+      <div>
+        <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;color:#5eead4;">LIVE STUDIO DEMO APP</div>
+        <h2 style="margin-top:4px;">Pulse Android Hub (Demo)</h2>
+        <p style="margin:8px 0 0;color:#94a3b8;font-size:13.5px;line-height:1.55;">
+          This Android WebApp + PWA demo proves Workshop Studio&apos;s subdomain routing, BaaS database sync, offline service worker, and native OS export all operate end to end.
+        </p>
+      </div>
+      <div class="kv">
+        <span style="color:#94a3b8;">Active Host</span><code id="curHost">loading...</code>
+        <span style="color:#94a3b8;">Subdomain</span><code>android.workshop.local</code>
+        <span style="color:#94a3b8;">Mount Path</span><code>/apps/demo-android/</code>
+        <span style="color:#94a3b8;">BaaS API</span><code>/ws-json/app/v1/collections/mobile_tasks</code>
+        <span style="color:#94a3b8;">Native Wrapper</span><code>android/MainActivity.kt</code>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <a class="btn" href="/apps/demo-android/">Open Mount Path</a>
+        <a class="btn btn-ghost" href="/ws-admin/app-builder">Export Android / Multi-OS</a>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/apps/demo-android/sw.js').catch(() => {});
+    }
+    document.getElementById('curHost').textContent = window.location.host + window.location.search;
+    const STORAGE_KEY = 'ws_demo_android_local_tasks';
+
+    async function loadTasks() {
+      const list = document.getElementById('taskList');
+      const mode = document.getElementById('syncMode');
+      try {
+        const res = await fetch('/ws-json/app/v1/collections/mobile_tasks');
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const items = data.items || [];
+        mode.textContent = 'Live BaaS (' + items.length + ')';
+        renderItems(items);
+      } catch (e) {
+        const cached = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+        mode.textContent = 'Offline Cache';
+        renderItems(cached);
+      }
+    }
+
+    function renderItems(items) {
+      const list = document.getElementById('taskList');
+      list.replaceChildren();
+      if (!items.length) {
+        list.textContent = 'No mobile tasks yet.';
+        return;
+      }
+      items.forEach(it => {
+        const d = it.data || it;
+        const row = document.createElement('div');
+        row.className = 'task-row';
+        const left = document.createElement('div');
+        const title = document.createElement('div');
+        title.style.fontWeight = '600';
+        title.style.fontSize = '13.5px';
+        title.textContent = d.title || 'Task #' + it.id;
+        const meta = document.createElement('div');
+        meta.style.fontSize = '11.5px';
+        meta.style.color = '#64748b';
+        meta.textContent = (d.priority || 'Normal') + ' · ' + (d.status || 'Open');
+        left.appendChild(title);
+        left.appendChild(meta);
+        const badge = document.createElement('span');
+        badge.style.fontSize = '11px';
+        badge.style.fontWeight = '700';
+        badge.style.color = '#0f766e';
+        badge.textContent = '#' + it.id;
+        row.appendChild(left);
+        row.appendChild(badge);
+        list.appendChild(row);
+      });
+    }
+
+    async function addTask(ev) {
+      ev.preventDefault();
+      const titleEl = document.getElementById('taskTitle');
+      const prioEl = document.getElementById('taskPriority');
+      const noteEl = document.getElementById('saveNote');
+      const title = titleEl.value.trim();
+      if (!title) return;
+      const payload = { title, priority: prioEl.value, status: 'Active', device: 'Android Mobile' };
+      try {
+        const res = await fetch('/ws-json/app/v1/collections/mobile_tasks', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (res.ok) {
+          titleEl.value = '';
+          noteEl.textContent = 'Saved live to Workshop BaaS SQLite database.';
+          loadTasks();
+          return;
+        }
+      } catch (_) {}
+      // Graceful browser-local fallback if viewing anonymously without login/API key
+      const local = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+      local.unshift({ id: 'L' + (local.length + 1), data: payload });
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(local));
+      titleEl.value = '';
+      noteEl.textContent = 'Saved to device storage (sign in or set API key for server persistence).';
+      renderItems(local);
+    }
+
+    loadTasks();
+  </script>
+</body>
+</html>

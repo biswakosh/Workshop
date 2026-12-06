@@ -5,16 +5,15 @@ supported database engines directly during installation, test connectivity live,
 initialize WordPress-matched tables, and create the administrator account in one flow.
 """
 
-import json
 from typing import Any
 from urllib.parse import quote
 
 import ws_config
-from ws_admin.setup_config import install_all_database_drivers, parse_cfg_from_form, render_engine_selector_fields
+from ws_admin.setup_config import parse_cfg_from_form, render_engine_selector_fields
 from ws_admin.templates import render_admin_shell
-from ws_includes.auth import generate_strong_password, hash_password, validate_strong_password
+from ws_includes.auth import hash_password
 from ws_includes.db import get_option, init_schema, is_site_installed, reset_connections, update_option, wsdb
-from ws_includes.db_dialects import SUPPORTED_DATABASES, is_driver_available, test_database_connection
+from ws_includes.db_dialects import SUPPORTED_DATABASES, test_database_connection
 from ws_includes.db_manager import audit_wordpress_parity, get_database_stats
 from ws_includes.formatting import esc_attr, esc_html, now_iso
 from ws_includes.seed import seed_initial_data
@@ -53,18 +52,7 @@ def handle_install(
             wsdb.execute(f"DELETE FROM {p}usermeta")
             return 302, "text/html", "", {"Location": "/ws-admin/install"}
 
-    want_json = query.get("format") == "json"
-    if not installed and method == "POST" and str(form.get("action", "")) == "install_drivers":
-        ok, msg = install_all_database_drivers()
-        ready_map = {ek: is_driver_available(ek) for ek in SUPPORTED_DATABASES}
-        if want_json:
-            return 200 if ok else 500, "application/json; charset=utf-8", json.dumps({"ok": ok, "message": msg, "drivers": ready_map}), {}
-        if ok:
-            notice = msg
-        else:
-            error = msg
-
-    if not installed and method == "POST" and str(form.get("action", "")) != "install_drivers":
+    if not installed and method == "POST":
         site_title = str(form.get("site_title", "")).strip() or "Workshop"
         admin_user = str(form.get("user_login", "")).strip() or "admin"
         admin_pass = str(form.get("admin_password", "")).strip()
@@ -77,10 +65,8 @@ def handle_install(
             error = str(exc)
             form_cfg = active_cfg
 
-        if not error:
-            ok_pw, pw_msg = validate_strong_password(admin_pass, admin_user)
-            if not ok_pw:
-                error = pw_msg
+        if not error and len(admin_pass) < 6:
+            error = "Administrator password must be at least 6 characters."
 
         if not error:
             ok, conn_msg = test_database_connection(form_cfg)
@@ -94,7 +80,7 @@ def handle_install(
                     db_reachable = True
                     p = ws_config.WS_TABLE_PREFIX
                     now = now_iso()
-                    seed_initial_data(admin_login=admin_user, admin_password=admin_pass, admin_email=admin_email)
+                    seed_initial_data()
                     existing_admin = wsdb.get_row(
                         f"SELECT ID FROM {p}users WHERE user_role='administrator' ORDER BY ID ASC LIMIT 1"
                     )
@@ -208,12 +194,11 @@ def handle_install(
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Install Workshop CMS — Universal Database Setup</title>
-  <link rel="icon" type="image/png" href="/ws-admin/images/workshop-logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
   <style>
     * {{ box-sizing: border-box; }}
-    body {{ font-family:'Inter',system-ui,sans-serif; background:#f8fafc; color:#0f172a; margin:0; padding:36px 20px; line-height:1.5; }}
+    body {{ font-family:'DM Sans',system-ui,sans-serif; background:#f8fafc; color:#0f172a; margin:0; padding:36px 20px; line-height:1.5; }}
     .wrap {{ max-width:960px; margin:0 auto; }}
     .header {{ display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:12px; margin-bottom:22px; }}
     .header h1 {{ margin:0; font-family:'Plus Jakarta Sans',sans-serif; font-size:26px; font-weight:800; letter-spacing:-0.02em; }}
@@ -241,7 +226,6 @@ def handle_install(
       <a href="/ws-admin/setup-config" class="ws-btn ws-btn-sm">Advanced DB Setup</a>
     </div>
 
-    {f'<div class="ws-err" style="background:#f0fdf4;border-color:#bbf7d0;color:#166534;">{esc_html(notice)}</div>' if notice else ''}
     {f'<div class="ws-err">{esc_html(error)}</div>' if error else ''}
 
     <form method="post" action="/ws-admin/install">
@@ -266,13 +250,8 @@ def handle_install(
             <input id="user_login" class="ws-input" type="text" name="user_login" value="{esc_attr(str(form.get('user_login', 'admin')))}" required />
           </div>
           <div class="ws-field">
-            <label class="ws-label" for="admin_password">Administrator Strong Password</label>
-            <div style="display:flex;gap:8px;align-items:center;">
-              <input id="admin_password" class="ws-input mono" type="password" name="admin_password" placeholder="Min 10 chars: A-Z, a-z, 0-9, symbol" required style="flex:1;" />
-              <button type="button" class="ws-btn ws-btn-sm" onclick="wsGenInstallPw();">Generate</button>
-              <button type="button" class="ws-btn ws-btn-sm" onclick="var i=document.getElementById('admin_password');if(i.type==='password'){{i.type='text';this.textContent='Hide';}}else{{i.type='password';this.textContent='Show';}}">Show</button>
-            </div>
-            <div id="wsPwMeter" class="ws-muted" style="font-size:12px;margin-top:4px;">Requires 10+ characters with uppercase, lowercase, number, and symbol.</div>
+            <label class="ws-label" for="admin_password">Administrator Password</label>
+            <input id="admin_password" class="ws-input" type="password" name="admin_password" placeholder="Minimum 6 characters" required />
           </div>
           <div class="ws-field">
             <label class="ws-label" for="admin_email">Administrator Email</label>
@@ -286,25 +265,6 @@ def handle_install(
       </div>
     </form>
   </div>
-  <script>
-    function wsGenInstallPw() {{
-      var u='ABCDEFGHJKLMNPQRSTUVWXYZ', l='abcdefghijkmnopqrstuvwxyz', d='23456789', s='!@#$%&*-_=+?';
-      var all=u+l+d+s, arr=[u[Math.floor(Math.random()*u.length)], l[Math.floor(Math.random()*l.length)], d[Math.floor(Math.random()*d.length)], s[Math.floor(Math.random()*s.length)]];
-      for (var i=4; i<16; i++) arr.push(all[Math.floor(Math.random()*all.length)]);
-      arr.sort(function(){{ return Math.random()-0.5; }});
-      var el = document.getElementById('admin_password');
-      if (el) {{ el.value = arr.join(''); el.type = 'text'; wsCheckPwMeter(el.value); }}
-    }}
-    function wsCheckPwMeter(v) {{
-      var m = document.getElementById('wsPwMeter');
-      if (!m) return;
-      var ok = v.length >= 10 && /[A-Z]/.test(v) && /[a-z]/.test(v) && /[0-9]/.test(v) && /[^A-Za-z0-9\s]/.test(v);
-      m.style.color = ok ? '#15803d' : '#b45309';
-      m.textContent = ok ? 'Strong password ready (' + v.length + ' chars).' : 'Needs 10+ chars with A-Z, a-z, 0-9 & symbol.';
-    }}
-    var pwIn = document.getElementById('admin_password');
-    if (pwIn) pwIn.addEventListener('input', function(){{ wsCheckPwMeter(pwIn.value); }});
-  </script>
 </body>
 </html>"""
     return 200, "text/html; charset=utf-8", html, {}

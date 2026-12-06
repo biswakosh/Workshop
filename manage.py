@@ -62,46 +62,9 @@ def main() -> None:
             except Exception:
                 pass
             raise
-    elif cmd in ("migrate", "initdb"):
+    elif cmd == "migrate":
         boot_workshop()
-        print("Workshop CMS database schema migrated and initialized.")
-    elif cmd == "testdb":
-        import ws_config
-        from ws_includes.db_dialects import test_database_connection
-        cfg = ws_config.get_db_config(mask_password=False)
-        ok, msg = test_database_connection(cfg)
-        print(msg)
-        if not ok:
-            sys.exit(1)
-    elif cmd == "createsuperuser":
-        import getpass
-        import ws_config
-        from ws_includes.auth import hash_password, validate_strong_password
-        from ws_includes.db import wsdb
-        from ws_includes.formatting import now_iso
-
-        boot_workshop()
-        uname = input("Username (admin): ").strip() or "admin"
-        email = input("Email (admin@example.com): ").strip() or "admin@example.com"
-        pwd = getpass.getpass("Strong Password: ")
-        ok_pw, pw_msg = validate_strong_password(pwd, uname)
-        if not ok_pw:
-            print(f"Error: {pw_msg}")
-            sys.exit(1)
-        p = ws_config.WS_TABLE_PREFIX
-        existing = wsdb.get_row(f"SELECT ID FROM {p}users WHERE LOWER(user_login) = LOWER(?)", (uname,))
-        if existing:
-            wsdb.execute(
-                f"UPDATE {p}users SET user_pass = ?, user_email = ?, user_role = 'administrator' WHERE ID = ?",
-                (hash_password(pwd), email, existing["ID"]),
-            )
-            print(f"Updated administrator password for '{uname}'.")
-        else:
-            wsdb.execute(
-                f"INSERT INTO {p}users (user_login, user_pass, user_nicename, user_email, user_registered, display_name, user_role) VALUES (?, ?, ?, ?, ?, ?, 'administrator')",
-                (uname, hash_password(pwd), uname.lower(), email, now_iso(), uname),
-            )
-            print(f"Created administrator '{uname}'.")
+        print("Workshop CMS database schema migrated and seeded.")
     elif cmd == "check":
         boot_workshop()
         print("System check identified no issues (0 silenced).")

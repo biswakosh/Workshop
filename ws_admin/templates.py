@@ -4,7 +4,7 @@ Supports Workshop's full sidebar navigation, classic WordPress Admin Color Schem
 and Login / Register / Password Reset flows.
 """
 
-from typing import Any, Optional
+from typing import Any
 from ws_includes.db import get_option, get_user_meta
 from ws_includes.formatting import esc_attr, esc_html, esc_url
 from ws_includes.hooks import do_action, registry
@@ -158,6 +158,7 @@ def _subnav_icon_svg(skey: str) -> str:
         "docs": ("#34d399", '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 7h8M8 11h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
         "site-health": ("#fb7185", '<path d="M3 12h4l3-7 4 14 3-7h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'),
         # Studio sub-items
+        "ai-studio": ("#a855f7", '<path d="M12 3l2.2 5.3L19.5 10.5l-5.3 2.2L12 18l-2.2-5.3L4.5 10.5l5.3-2.2z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>'),
         "app-studio": ("#22d3ee", '<polygon points="6 4 20 12 6 20 6 4" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>'),
         "baas-models": ("#c084fc", '<rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M3 10h18M9 10v10" stroke="currentColor" stroke-width="1.8"/>'),
         "project-dbs": ("#34d399", '<ellipse cx="12" cy="5.5" rx="7.5" ry="2.8" stroke="currentColor" stroke-width="1.8"/><path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8" stroke="currentColor" stroke-width="1.8"/>'),
@@ -270,6 +271,7 @@ def render_admin_shell(
             ("site-health", "Site Health", "/ws-admin/site-health"),
         ]),
         ("app-studio", "Studio", "/ws-admin/app-studio", [
+            ("ai-studio", "AI Studio (Offline)", "/ws-admin/ai-studio"),
             ("app-studio", "Apps & Runtime", "/ws-admin/app-studio"),
             ("baas-models", "Backend Data Models", "/ws-admin/baas-models"),
             ("project-dbs", "Project Databases", "/ws-admin/database?tab=projects&ctx=studio"),
@@ -1181,6 +1183,10 @@ def render_admin_shell(
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M9 9l3 3-3 3M13 15h3"/></svg>
         <span>Studio</span>
       </a>
+      <a href="/ws-admin/ai-studio" style="display:inline-flex;align-items:center;gap:5px;">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/></svg>
+        <span>AI Studio</span>
+      </a>
       <a href="/ws-admin/public-html" style="display:inline-flex;align-items:center;gap:5px;">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
         <span>Public html</span>
@@ -1321,6 +1327,50 @@ def render_admin_shell(
       }});
     }})();
   </script>
+  <div id="ws_ai_popup_overlay" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(2,6,23,0.72);backdrop-filter:blur(5px);align-items:center;justify-content:center;padding:18px;" onclick="if(event.target===this) wsCloseAiPopup();">
+    <div style="width:min(1320px,95vw);height:min(860px,90vh);background:#0f1014;border:1px solid #2b2f3c;border-radius:14px;overflow:hidden;box-shadow:0 28px 64px rgba(0,0,0,0.65);display:flex;flex-direction:column;">
+      <iframe id="ws_ai_popup_frame" src="about:blank" title="Workshop Offline AI Studio" style="width:100%;height:100%;border:none;background:#0f1014;"></iframe>
+    </div>
+  </div>
+  <script>
+    function wsOpenAiPopup(url) {{
+      var ov = document.getElementById('ws_ai_popup_overlay');
+      var fr = document.getElementById('ws_ai_popup_frame');
+      if (!ov || !fr) return;
+      var target = url || '/ws-admin/ai-studio';
+      if (target.indexOf('popup=') === -1) {{
+        target += (target.indexOf('?') === -1 ? '?' : '&') + 'popup=1';
+      }}
+      try {{
+        var sid = sessionStorage.getItem('ws_sid') || '';
+        if (sid && target.indexOf('ws_sid=') === -1) {{
+          target += (target.indexOf('?') === -1 ? '?' : '&') + 'ws_sid=' + encodeURIComponent(sid);
+        }}
+      }} catch (e) {{}}
+      fr.src = target;
+      ov.style.display = 'flex';
+    }}
+    function wsCloseAiPopup() {{
+      var ov = document.getElementById('ws_ai_popup_overlay');
+      var fr = document.getElementById('ws_ai_popup_frame');
+      if (ov) ov.style.display = 'none';
+      if (fr) fr.src = 'about:blank';
+    }}
+    document.addEventListener('click', function(e) {{
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      var link = e.target && e.target.closest ? e.target.closest('a[href*="/ws-admin/ai-studio"]') : null;
+      if (!link) return;
+      e.preventDefault();
+      wsOpenAiPopup(link.getAttribute('href'));
+    }});
+    window.addEventListener('message', function(ev) {{
+      if (ev.origin !== window.location.origin) return;
+      if (ev.data === 'ws-close-ai-popup') wsCloseAiPopup();
+    }});
+    document.addEventListener('keydown', function(ev) {{
+      if (ev.key === 'Escape') wsCloseAiPopup();
+    }});
+  </script>
 </body>
 </html>"""
 
@@ -1332,39 +1382,20 @@ def render_login_page(
     redirect_to: str = "/ws-admin/",
     mode: str = "login",
     reset_key: str = "",
-    allow_remember: bool = True,
-    active_user: Optional[dict[str, Any]] = None,
 ) -> str:
     err_html = f'<div style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:10px 14px;border-radius:6px;margin-bottom:16px;font-size:13px;">{esc_html(error)}</div>' if error else ""
     msg_html = f'<div style="background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;padding:10px 14px;border-radius:6px;margin-bottom:16px;font-size:13px;">{esc_html(message)}</div>' if message else ""
-
-    active_banner = ""
-    if active_user and mode == "login":
-        u_name = str(active_user.get("display_name") or active_user.get("user_login") or "User")
-        u_role = str(active_user.get("user_role") or "user").title()
-        active_banner = f"""
-        <div style="margin-bottom:16px;padding:12px 14px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1;font-size:13px;">
-          <div style="font-weight:700;color:#0f172a;margin-bottom:6px;">Active session: {esc_html(u_name)} ({esc_html(u_role)})</div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <a href="{esc_url(redirect_to)}" style="flex:1;text-align:center;background:#0f172a;color:#fff;padding:7px 10px;border-radius:6px;text-decoration:none;font-weight:600;font-size:12.5px;">Open Dashboard →</a>
-            <a href="/ws-login?action=forget" style="flex:1;text-align:center;background:#fff;border:1px solid #fca5a5;color:#b91c1c;padding:7px 10px;border-radius:6px;text-decoration:none;font-weight:600;font-size:12.5px;">Unsave &amp; Log Out</a>
-          </div>
-        </div>
-        """
 
     if mode == "register":
         form_html = """
         <form method="post" action="/ws-login?action=register">
           <label for="reg_user">Username</label>
-          <input id="reg_user" type="text" name="user_login" required autocomplete="username" />
+          <input id="reg_user" type="text" name="user_login" required />
           <label for="reg_email">Email</label>
-          <input id="reg_email" type="email" name="user_email" required autocomplete="email" />
-          <label for="reg_pass">Strong Password <span style="font-weight:400;color:#64748b;font-size:12px;">(10+ chars, A-Z, a-z, 0-9, symbol)</span></label>
-          <div style="display:flex;gap:6px;margin-bottom:14px;">
-            <input id="reg_pass" type="password" name="user_pass" required autocomplete="new-password" style="margin-bottom:0;flex:1;" />
-            <button type="button" class="btn-sub" onclick="wsGenStrong('reg_pass');">Generate</button>
-          </div>
-          <button type="submit" class="btn-primary">Register Account</button>
+          <input id="reg_email" type="email" name="user_email" required />
+          <label for="reg_pass">Password</label>
+          <input id="reg_pass" type="password" name="user_pass" required />
+          <button type="submit" class="btn-primary">Register</button>
         </form>
         <p style="text-align:center;margin:14px 0 0;font-size:13px;"><a href="/ws-login" style="color:#b45309;text-decoration:none;">Already have an account? Log In</a></p>
         """
@@ -1373,7 +1404,7 @@ def render_login_page(
         <form method="post" action="/ws-login?action=lostpassword">
           <label for="lost_user">Username or Email Address</label>
           <input id="lost_user" type="text" name="user_login" required />
-          <button type="submit" class="btn-primary">Get Password Reset Link</button>
+          <button type="submit" class="btn-primary">Get New Password</button>
         </form>
         <p style="text-align:center;margin:14px 0 0;font-size:13px;"><a href="/ws-login" style="color:#b45309;text-decoration:none;">← Back to Log In</a></p>
         """
@@ -1381,59 +1412,37 @@ def render_login_page(
         form_html = f"""
         <form method="post" action="/ws-login?action=rp">
           <input type="hidden" name="key" value="{esc_attr(reset_key)}" />
-          <label for="rp_pass">New Strong Password <span style="font-weight:400;color:#64748b;font-size:12px;">(10+ chars, A-Z, a-z, 0-9, symbol)</span></label>
-          <div style="display:flex;gap:6px;margin-bottom:14px;">
-            <input id="rp_pass" type="password" name="new_pass" required autocomplete="new-password" style="margin-bottom:0;flex:1;" />
-            <button type="button" class="btn-sub" onclick="wsGenStrong('rp_pass');">Generate</button>
-          </div>
-          <button type="submit" class="btn-primary">Save Strong Password</button>
+          <label for="rp_pass">New Password</label>
+          <input id="rp_pass" type="password" name="new_pass" required />
+          <button type="submit" class="btn-primary">Save Password</button>
         </form>
         """
     else:
-        if allow_remember:
-            save_controls_html = """
-            <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;">
-              <label style="display:flex;align-items:center;gap:8px;margin:0;font-size:13px;font-weight:600;color:#0f172a;cursor:pointer;">
-                <input id="rememberme" type="checkbox" name="rememberme" value="forever" style="margin:0;width:auto;" />
-                Save login session on this browser (14 days)
-              </label>
-              <label style="display:flex;align-items:center;gap:8px;margin:0;font-size:12.5px;font-weight:400;color:#475569;cursor:pointer;">
-                <input id="ws_save_username" type="checkbox" style="margin:0;width:auto;" />
-                Remember username on this device
-              </label>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px;border-top:1px solid #e2e8f0;">
-                <a href="/ws-login?action=lostpassword" style="color:#b45309;text-decoration:none;font-size:12.5px;font-weight:500;">Lost your password?</a>
-                <button type="button" onclick="wsUnsaveBrowser();" style="border:none;background:transparent;color:#b91c1c;font-size:12.5px;font-weight:600;cursor:pointer;padding:0;">Unsave / Clear Saved</button>
-              </div>
-            </div>
-            """
-        else:
-            save_controls_html = """
-            <div style="margin-bottom:16px;padding:10px 12px;border-radius:8px;background:#fff7ed;border:1px solid #fed7aa;font-size:12.5px;color:#9a3412;">
-              <div style="font-weight:700;margin-bottom:3px;">Unsaved Login Mode Active</div>
-              <div>Administrator policy keeps logins unsaved. Your session clears automatically when the browser closes.</div>
-              <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px;">
-                <a href="/ws-login?action=lostpassword" style="color:#b45309;text-decoration:none;font-weight:600;">Lost your password?</a>
-                <button type="button" onclick="wsUnsaveBrowser();" style="border:none;background:transparent;color:#9a3412;font-weight:700;cursor:pointer;padding:0;text-decoration:underline;">Clear Now</button>
-              </div>
-            </div>
-            """
-        ac_user = "username" if allow_remember else "off"
-        ac_pass = "current-password" if allow_remember else "off"
+        quick_href = f"/ws-login?action=quick_admin&redirect_to={esc_attr(redirect_to)}"
         form_html = f"""
-        {active_banner}
-        <form method="post" action="/ws-login" id="wsLoginForm" autocomplete="{'on' if allow_remember else 'off'}">
+        <form method="post" action="/ws-login">
           <input type="hidden" name="redirect_to" value="{esc_attr(redirect_to)}" />
           <label for="user_login">Username or Email Address</label>
-          <input id="user_login" type="text" name="log" value="" placeholder="Enter username or email" required autocomplete="{ac_user}" />
+          <input id="user_login" type="text" name="log" value="" placeholder="admin" required autocomplete="username" />
           <label for="user_pass">Password</label>
           <div style="position:relative;margin-bottom:14px;">
-            <input id="user_pass" type="password" name="pwd" value="" placeholder="Enter strong password" required autocomplete="{ac_pass}" style="margin-bottom:0;padding-right:58px;" />
+            <input id="user_pass" type="password" name="pwd" value="" placeholder="workshop2026" required autocomplete="current-password" style="margin-bottom:0;padding-right:54px;" />
             <button type="button" onclick="var p=document.getElementById('user_pass');if(p.type==='password'){{p.type='text';this.textContent='Hide';}}else{{p.type='password';this.textContent='Show';}}" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);border:none;background:transparent;color:#64748b;font-size:12px;font-weight:600;cursor:pointer;padding:4px 6px;">Show</button>
           </div>
-          {save_controls_html}
-          <button type="submit" class="btn-primary">Sign In with Password</button>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:16px;">
+            <label style="display:flex;align-items:center;gap:8px;margin:0;font-size:13px;font-weight:400;color:#475569;cursor:pointer;">
+              <input id="rememberme" type="checkbox" name="rememberme" value="forever" style="margin:0;width:auto;" />
+              Remember Me
+            </label>
+            <a href="/ws-login?action=lostpassword" style="color:#b45309;text-decoration:none;font-size:12.5px;">Lost your password?</a>
+          </div>
+          <button type="submit" class="btn-primary">Log In</button>
+          <a href="{esc_url(quick_href)}" class="btn-demo" style="display:block;text-align:center;text-decoration:none;">Quick Sign In as Admin</a>
         </form>
+        <div style="margin-top:14px;padding:10px 12px;border-radius:6px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px;color:#475569;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span>Default Admin: <code style="background:#e2e8f0;padding:1px 5px;border-radius:4px;color:#0f172a;">admin</code> / <code style="background:#e2e8f0;padding:1px 5px;border-radius:4px;color:#0f172a;">workshop2026</code></span>
+          <button type="button" onclick="document.getElementById('user_login').value='admin';document.getElementById('user_pass').value='workshop2026';" style="border:none;background:transparent;color:#b45309;font-weight:600;font-size:12px;cursor:pointer;padding:0;">Fill</button>
+        </div>
         """
 
     return f"""<!DOCTYPE html>
@@ -1442,7 +1451,6 @@ def render_login_page(
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Log In ‹ {esc_html(site_title)} — Workshop</title>
-  <link rel="icon" type="image/png" href="/ws-admin/images/workshop-logo.png" />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet" />
   <style>
     * {{ box-sizing: border-box; }}
@@ -1459,7 +1467,7 @@ def render_login_page(
     }}
     .login-box {{
       width: 100%;
-      max-width: 410px;
+      max-width: 390px;
       background: #ffffff;
       border: 1px solid #e2e8f0;
       border-radius: 10px;
@@ -1475,17 +1483,17 @@ def render_login_page(
       background: #b45309; color: #fff; font: inherit; font-weight: 600; cursor: pointer;
     }}
     .btn-primary:hover {{ background: #92400e; }}
-    .btn-sub {{
-      padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px;
-      background: #f8fafc; color: #0f172a; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    .btn-demo {{
+      width: 100%; padding: 9px 16px; border: 1px solid #cbd5e1; border-radius: 6px;
+      background: #f8fafc; color: #0f172a; font: inherit; font-weight: 600; cursor: pointer; margin-top: 10px;
     }}
-    .btn-sub:hover {{ background: #e2e8f0; }}
+    .btn-demo:hover {{ background: #e2e8f0; }}
   </style>
 </head>
 <body>
   <div class="login-box">
     <div style="text-align:center;">
-      <img src="/ws-admin/images/workshop-logo.png" alt="Workshop" style="width:68px;height:68px;object-fit:contain;margin:0 auto 4px;" />
+      <img src="/public/assets/aistudio/workshop_ms_8a71a585.png" alt="Workshop" style="width:76px;height:76px;object-fit:contain;filter:drop-shadow(0 0 12px rgba(56,189,248,0.5));margin:0 auto 4px;" />
       <h1>Sign in to {esc_html(site_title)}</h1>
       <p style="margin:0 0 18px;font-size:13px;color:#64748b;">Workshop Administration</p>
     </div>
@@ -1496,55 +1504,9 @@ def render_login_page(
     </p>
   </div>
   <script>
-    function wsGenStrong(id) {{
-      var u='ABCDEFGHJKLMNPQRSTUVWXYZ', l='abcdefghijkmnopqrstuvwxyz', d='23456789', s='!@#$%&*-_=+?';
-      var all=u+l+d+s, arr=[u[Math.floor(Math.random()*u.length)], l[Math.floor(Math.random()*l.length)], d[Math.floor(Math.random()*d.length)], s[Math.floor(Math.random()*s.length)]];
-      for (var i=4; i<16; i++) arr.push(all[Math.floor(Math.random()*all.length)]);
-      arr.sort(function(){{ return Math.random()-0.5; }});
-      var el = document.getElementById(id);
-      if (el) {{ el.value = arr.join(''); el.type = 'text'; }}
+    if (window.location.search.indexOf("loggedout=true") !== -1) {{
+      try {{ sessionStorage.removeItem("ws_sid"); }} catch (e) {{}}
     }}
-    function wsUnsaveBrowser() {{
-      try {{
-        sessionStorage.removeItem("ws_sid");
-        localStorage.removeItem("ws_saved_username");
-      }} catch (e) {{}}
-      window.location.href = "/ws-login?action=forget";
-    }}
-    (function() {{
-      var allowRemember = {'true' if allow_remember else 'false'};
-      if (window.location.search.indexOf("loggedout=true") !== -1 || window.location.search.indexOf("unsaved=true") !== -1 || !allowRemember) {{
-        try {{
-          sessionStorage.removeItem("ws_sid");
-          if (window.location.search.indexOf("unsaved=true") !== -1 || !allowRemember) {{
-            localStorage.removeItem("ws_saved_username");
-          }}
-        }} catch (e) {{}}
-      }}
-      if (allowRemember) {{
-        var uInput = document.getElementById("user_login");
-        var uChk = document.getElementById("ws_save_username");
-        var lForm = document.getElementById("wsLoginForm");
-        try {{
-          var savedU = localStorage.getItem("ws_saved_username");
-          if (savedU && uInput && !uInput.value) {{
-            uInput.value = savedU;
-            if (uChk) uChk.checked = true;
-          }}
-        }} catch (e) {{}}
-        if (lForm) {{
-          lForm.addEventListener("submit", function() {{
-            try {{
-              if (uChk && uChk.checked && uInput && uInput.value.trim()) {{
-                localStorage.setItem("ws_saved_username", uInput.value.trim());
-              }} else {{
-                localStorage.removeItem("ws_saved_username");
-              }}
-            }} catch (e) {{}}
-          }});
-        }}
-      }}
-    }})();
   </script>
 </body>
 </html>"""

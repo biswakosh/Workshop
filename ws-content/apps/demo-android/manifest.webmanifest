@@ -1,0 +1,17 @@
+{
+  "name": "Pulse Android Hub (Demo)",
+  "short_name": "Pulse Android Hu",
+  "start_url": "/apps/demo-android/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "/public/assets/aistudio/workshop_ms_8a71a585.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

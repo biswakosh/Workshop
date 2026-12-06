@@ -4,34 +4,23 @@ Seeds default admin user, options, navigation menu, media attachments, starter p
 """
 
 import json
-import os
 
 import ws_config
-from ws_includes.auth import generate_strong_password, hash_password
+from ws_includes.auth import hash_password
 from ws_includes.db import get_option, update_option, update_post_meta, wsdb
 from ws_includes.formatting import now_iso
 from ws_includes.query import create_or_get_term, set_post_terms
 
 
-def seed_initial_data(
-    admin_login: str = "admin",
-    admin_password: str = "",
-    admin_email: str = "admin@workshop-cms.org",
-) -> None:
+def seed_initial_data() -> None:
     p = ws_config.WS_TABLE_PREFIX
     user_count = wsdb.get_var(f"SELECT COUNT(*) FROM {p}users")
     if user_count and int(user_count) > 0:
         return
 
     now = now_iso()
-    initial_admin_pw = (
-        str(admin_password or "").strip()
-        or os.environ.get("WS_INITIAL_ADMIN_PASSWORD", "").strip()
-        or generate_strong_password(16)
-    )
-    initial_editor_pw = generate_strong_password(16)
 
-    # 1. Administrator & Editor Accounts
+    # 1. Default Administrator & Editor
     admin_id = wsdb.execute(
         f"""
         INSERT INTO {p}users (
@@ -40,10 +29,10 @@ def seed_initial_data(
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
-            admin_login or "admin",
-            hash_password(initial_admin_pw),
-            (admin_login or "admin").lower(),
-            admin_email or "admin@workshop-cms.org",
+            "admin",
+            hash_password("workshop2026"),
+            "admin",
+            "admin@workshop-cms.org",
             "http://localhost:3000",
             now,
             "Workshop Admin",
@@ -61,7 +50,7 @@ def seed_initial_data(
         """,
         (
             "editor",
-            hash_password(initial_editor_pw),
+            hash_password("editor2026"),
             "editor",
             "editor@workshop-cms.org",
             "http://localhost:3000",
@@ -78,10 +67,9 @@ def seed_initial_data(
         "home": "http://localhost:3000",
         "blogname": ws_config.WS_DEFAULT_SITE_TITLE,
         "blogdescription": ws_config.WS_DEFAULT_TAGLINE,
-        "admin_email": admin_email or "admin@workshop-cms.org",
+        "admin_email": "admin@workshop-cms.org",
         "users_can_register": "0",
         "default_role": "subscriber",
-        "ws_allow_remember_login": "1",
         "posts_per_page": "6",
         "show_on_front": "posts",
         "page_on_front": "0",

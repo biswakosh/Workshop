@@ -1,0 +1,9 @@
+{
+  "status": "starting",
+  "provider": "cloudflare",
+  "mode": "quick",
+  "local_url": "http://127.0.0.1:3000",
+  "public_url": "",
+  "pid": 808,
+  "updated_at": "2026-12-06T09:46:55Z"
+}
