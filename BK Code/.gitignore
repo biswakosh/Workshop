@@ -1,0 +1,9 @@
+.tools/
+.models/
+.python/
+.venv/
+.cache/
+.state/
+workspaces/
+rea/node_modules/
+*.log

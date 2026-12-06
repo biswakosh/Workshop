@@ -19,6 +19,7 @@ from urllib.parse import quote
 from ws_includes.ai_agent import (
     apply_workspace_edit,
     approve_agent_run,
+    delete_agent_run,
     get_agent_run,
     list_agent_runs,
     list_recent_backups,
@@ -42,6 +43,8 @@ from ws_includes.ai_studio import (
     save_ai_settings,
 )
 from ws_includes.formatting import esc_attr, esc_html
+from bkcode_runtime.providers import provider_key_status
+from bkcode_runtime.providers import cloud_catalog
 
 
 def _render_diff_html(diff_text: str) -> str:
@@ -127,15 +130,28 @@ def handle_ai_studio_admin(
                 approval_mode=approval_mode,
                 model_id=str(form.get("model_id", "")),
                 backend=str(form.get("backend", "auto")),
+                session_id=int(str(form.get("session_id", "0") or "0")) if str(form.get("session_id", "0") or "0").isdigit() else 0,
                 user_id=int(user.get("ID", 0)),
             )
             if res.get("ok"):
                 active_run_id = int(res["run_id"])
+                active_run = get_agent_run(active_run_id)
                 if res.get("pending_edits") or res.get("applied_edits"):
                     side_param = "open"
                     side_tab = "changes"
             else:
                 error = str(res.get("error") or "Agent command failed.")
+        elif action == "delete_recent_run":
+            active_tab = "agent"
+            raw_delete_id = str(form.get("delete_run_id", "0") or "0").strip()
+            if raw_delete_id.isdigit() and int(raw_delete_id) > 0:
+                ok_del, msg_del = delete_agent_run(int(raw_delete_id), int(user.get("ID", 0)))
+                notice, error = (msg_del, "") if ok_del else ("", msg_del)
+                if ok_del and int(raw_delete_id) == active_run_id:
+                    active_run_id = 0
+                    is_new_chat = True
+            else:
+                error = "Invalid recent chat ID."
         elif action == "approve_run":
             active_tab = "agent"
             side_param = "open"
@@ -198,6 +214,10 @@ def handle_ai_studio_admin(
             active_tab = "models"
             ok_p, msg_p = pull_ollama_model(str(form.get("ollama_tag", "")))
             notice, error = (msg_p, "") if ok_p else ("", msg_p)
+        elif action == "refresh_cloud_catalog":
+            active_tab = "models"
+            cloud_models = cloud_catalog(force_refresh=True)
+            notice = f"Refreshed cloud catalog: {len(cloud_models)} model entries found across configured providers."
         elif action == "download_gguf":
             active_tab = "models"
             ok_g, msg_g = download_gguf_model(str(form.get("gguf_url", "")), str(form.get("gguf_filename", "")))
@@ -210,6 +230,7 @@ def handle_ai_studio_admin(
             active_tab = "engines"
             form_copy = dict(form)
             form_copy["offline_only_present"] = "1"
+            form_copy["cloud_enabled_present"] = "1"
             ok_s, msg_s = save_ai_settings(form_copy)
             notice, error = (msg_s, "") if ok_s else ("", msg_s)
 
@@ -333,9 +354,15 @@ def handle_ai_studio_admin(
         rid = int(rr["id"])
         is_cur = active_run is not None and int(active_run["id"]) == rid
         recent_links += (
+            f'<div class="cx-recent-row{" is-active" if is_cur else ""}" data-search="{esc_attr(str(rr.get("prompt", "")).lower())}">'
             f'<a href="/ws-admin/ai-studio?tab=agent&run={rid}&scope={quote(str(rr.get("project_scope", "")))}" '
-            f'class="cx-row{" is-active" if is_cur else ""}" data-search="{esc_attr(str(rr.get("prompt", "")).lower())}">'
+            f'class="cx-recent-open" title="{esc_attr(str(rr.get("prompt", "")))}">'
             f'<span class="cx-trunc">{esc_html(str(rr.get("prompt", ""))[:36])}</span></a>'
+            f'<form method="post" action="/ws-admin/ai-studio?tab=agent" class="cx-recent-delete-form" '
+            f'onsubmit="return confirm(\'Delete this recent chat? File rollback snapshots will be kept.\');">'
+            f'<input type="hidden" name="action" value="delete_recent_run" />'
+            f'<input type="hidden" name="delete_run_id" value="{rid}" />'
+            f'<button type="submit" class="cx-recent-delete" title="Delete recent chat" aria-label="Delete recent chat">×</button></form></div>'
         )
     if not recent_links:
         recent_links = '<div class="cx-empty-lbl">No chats</div>'
@@ -631,6 +658,7 @@ def handle_ai_studio_admin(
             <div class="cx-composer-wrap">
               <form method="post" action="/ws-admin/ai-studio?tab=agent" class="cx-composer-stack" id="cx_main_form">
                 <input type="hidden" name="action" value="run_agent" />
+                <input type="hidden" name="session_id" value="{int(active_run.get('session_id') or active_run['id']) if active_run else 0}" />
                 <div class="cx-composer-rail">
                   <span class="cx-rail-lbl">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
@@ -687,6 +715,7 @@ def handle_ai_studio_admin(
                 f'<form method="post" action="/ws-admin/ai-studio?tab=models" style="display:inline-block;margin:0 4px 4px 0;">'
                 f'<input type="hidden" name="action" value="set_default_model" />'
                 f'<input type="hidden" name="model_id" value="{esc_attr(str(m["id"]))}" />'
+                f'<input type="hidden" name="backend" value="{esc_attr(str(m.get("backend", "auto")))}" />'
                 f'<button type="submit" class="cx-btn">Use</button></form>'
             )
             if m.get("ollama_tag"):
@@ -718,26 +747,57 @@ def handle_ai_studio_admin(
           {alert_html}
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
             <div>
-              <h2 style="margin:0;font-size:19px;">Open-Source Offline Models</h2>
-              <div class="cx-muted" style="font-size:13px;">Qwen 2.5, Llama 3.2/3.1, DeepSeek-R1, Gemma 3, Mistral, Phi-4, SmolLM2, LLaVA &amp; Nomic Embed</div>
+              <h2 style="margin:0;font-size:19px;">Local &amp; Cloud Model Catalog</h2>
+              <div class="cx-muted" style="font-size:13px;">Qwen3.6/Qwen3.5 large and small variants, Qwen Coder, installed Ollama models, and cloud open-weight models when enabled.</div>
             </div>
             <a href="/ws-admin/ai-studio?tab=agent&scope={quote(project_scope)}" class="cx-btn">← Back to BKCode</a>
           </div>
           <div class="cx-panel-card">
+            <input type="search" class="cx-side-input" placeholder="Search model catalog (or use Ollama model tag below)" oninput="document.querySelectorAll('.cx-table tbody tr').forEach(r=>r.style.display=r.innerText.toLowerCase().includes(this.value.toLowerCase())?'':'none')" style="margin-bottom:12px;" />
             <table class="cx-table">
               <thead><tr><th>Model</th><th>Specs &amp; License</th><th>Status</th><th>Actions</th></tr></thead>
               <tbody>{model_rows}</tbody>
             </table>
+            <form method="post" action="/ws-admin/ai-studio?tab=models" style="display:flex;gap:8px;margin-top:14px;">
+              <input type="hidden" name="action" value="pull_ollama" />
+              <input name="ollama_tag" class="cx-side-input mono" placeholder="Any Ollama tag, e.g. qwen3.6:27b or qwen3-coder:480b" required />
+              <button type="submit" class="cx-btn cx-btn-accent">Install Model</button>
+            </form>
+            <div class="cx-muted" style="font-size:12px;margin-top:8px;">Model weights are downloaded only when you choose Install and stored under <code>BK Code/.models/ollama</code>. Download while online, then enable Strict Offline Mode for air-gapped inference.</div>
+            <form method="post" action="/ws-admin/ai-studio?tab=models" style="margin-top:12px;">
+              <input type="hidden" name="action" value="refresh_cloud_catalog" />
+              <button type="submit" class="cx-btn">Refresh hosted model catalog</button>
+            </form>
           </div>
         </div>
         """
 
     else:  # engines
+        cloud_providers = provider_key_status()
+        saved_team = cfg.get("model_team_members", [])
+        if isinstance(saved_team, str):
+            saved_team = [saved_team]
+        saved_team_ids = {str(x) for x in saved_team}
+        team_options = []
+        for m in models:
+            if not m.get("runtime_ready") or m.get("category") == "instant":
+                continue
+            member_id = str(m["id"])
+            if m.get("backend") == "openai_local":
+                member_id = f"openai_local/{member_id}"
+            team_options.append(
+                f'<option value="{esc_attr(member_id)}" {"selected" if member_id in saved_team_ids else ""}>'
+                f'{esc_html(str(m["name"]))} · {esc_html(str(m.get("family", "model")))}</option>'
+            )
+        cloud_status_html = "".join(
+            f'<tr><td>{esc_html(str(p["name"]))}</td><td><span class="{"cx-st-ok" if p["configured"] else "cx-muted"}">{"CONNECTED" if p["configured"] else "API KEY NEEDED"}</span></td><td class="mono cx-muted">{esc_html(str(p["api_key_env"]))}</td></tr>'
+            for p in cloud_providers
+        )
         eng_rows = "".join(
             f'<tr><td><strong>{esc_html(str(engines[k]["label"]))}</strong></td>'
             f'<td><span class="{"cx-st-ok" if engines[k].get("online") else "cx-muted"}">{"ONLINE" if engines[k].get("online") else ("READY" if engines[k].get("available") else "IDLE")}</span></td>'
             f'<td class="mono cx-muted" style="font-size:12px;">{esc_html(str(engines[k].get("url") or engines[k].get("note") or engines[k].get("binary") or ""))}</td></tr>'
-            for k in ("offline_core", "ollama", "openai_local", "llama_cpp_python", "transformers")
+            for k in ("offline_core", "openhands", "rea", "ollama", "openai_local", "llama_cpp_python", "transformers")
         )
         main_content_html = f"""
         <div class="cx-scroll" style="padding:24px 28px;">
@@ -760,12 +820,27 @@ def handle_ai_studio_admin(
               <input type="url" name="ollama_url" value="{esc_attr(str(cfg['ollama_url']))}" class="cx-side-input mono" style="margin-bottom:10px;" />
               <label class="cx-side-sec">OpenAI-Compatible Local URL</label>
               <input type="url" name="openai_local_url" value="{esc_attr(str(cfg['openai_local_url']))}" class="cx-side-input mono" style="margin-bottom:10px;" />
+              <label style="display:flex;align-items:center;gap:8px;margin:8px 0 8px;font-size:12.5px;color:#cbd5e1;cursor:pointer;">
+                <input type="hidden" name="cloud_enabled_present" value="1" />
+                <input type="checkbox" name="cloud_enabled" value="1" {"checked" if cfg.get("cloud_enabled") else ""} /> Enable cloud model catalog/routing
+              </label>
+              <div class="cx-muted" style="font-size:12px;margin-bottom:10px;">Set a provider API key in the Workshop server environment, then restart Workshop. For a custom OpenAI-compatible provider also set BKCODE_CUSTOM_API_BASE_URL. Turn off strict offline mode to use hosted models. API keys are not stored in the database.</div>
+              <div class="cx-muted" style="font-size:12px;margin-bottom:10px;">OpenRouter aggregates a large changing catalog. Optional provider API keys also enable catalogs/routing through Hugging Face, Together, Fireworks, DeepInfra, Groq, and Qwen Cloud. Model terms and availability depend on each upstream provider.</div>
+              <input type="hidden" name="model_team_enabled_present" value="1" />
+              <input type="hidden" name="model_team_members_present" value="1" />
+              <label style="display:flex;align-items:center;gap:8px;margin:14px 0 8px;font-size:12.5px;color:#cbd5e1;cursor:pointer;">
+                <input type="checkbox" name="model_team_enabled" value="1" {"checked" if cfg.get("model_team_enabled") else ""} /> Enable Model Team review
+              </label>
+              <label class="cx-side-sec">Reviewer models (choose up to two)</label>
+              <select name="model_team_members" class="cx-side-input mono" multiple size="6" style="margin-bottom:8px;">{"".join(team_options)}</select>
+              <div class="cx-muted" style="font-size:12px;margin-bottom:12px;">The selected primary model works with these reviewers, then synthesizes their feedback. If Workshop Offline Core is primary, the first available selected model leads. Only ready models appear. Cloud review sends prompts/code to those providers and may add API cost; local review stays on your machine. Team mode runs once at the start of each BK Code task.</div>
               <label style="display:flex;align-items:center;gap:8px;margin:8px 0 14px;font-size:12.5px;color:#cbd5e1;cursor:pointer;">
                 <input type="checkbox" name="offline_only" value="1" {"checked" if cfg.get("offline_only") else ""} /> Strict Air-Gapped Offline Mode
               </label>
               <button type="submit" class="cx-btn cx-btn-accent">Save Settings</button>
             </form>
           </div>
+          <div class="cx-panel-card" style="margin-top:16px;"><strong>Cloud provider connections</strong><table class="cx-table"><thead><tr><th>Provider</th><th>Status</th><th>Environment variable</th></tr></thead><tbody>{cloud_status_html}</tbody></table></div>
         </div>
         """
 
@@ -912,6 +987,12 @@ def handle_ai_studio_admin(
     }}
     .cx-row:hover {{ background: #212125; color: #fff; }}
     .cx-row.is-active {{ background: #27272c; color: #fff; font-weight: 600; }}
+    .cx-recent-row {{ display: flex; align-items: center; gap: 3px; padding: 2px 4px 2px 8px; border-radius: 7px; color: #d4d4d8; }}
+    .cx-recent-row:hover, .cx-recent-row.is-active {{ background: #212125; color: #fff; }}
+    .cx-recent-open {{ flex: 1; min-width: 0; color: inherit; text-decoration: none; font-size: 12.5px; padding: 4px 0; }}
+    .cx-recent-delete-form {{ margin: 0; flex-shrink: 0; }}
+    .cx-recent-delete {{ width: 22px; height: 22px; border: 0; border-radius: 5px; background: transparent; color: #a1a1aa; font-size: 17px; line-height: 1; cursor: pointer; opacity: 1; }}
+    .cx-recent-delete:hover {{ background: #3f2429; color: #fda4af; }}
     .cx-row-ico {{ color: #8e8e98; flex-shrink: 0; }}
     .cx-empty-lbl {{ padding: 4px 8px; font-size: 12.5px; color: #71717a; }}
 
@@ -1368,7 +1449,7 @@ def handle_ai_studio_admin(
     }}
     function cxFilterSidebar(q) {{
       var low = (q || '').toLowerCase();
-      document.querySelectorAll('#cx_sb_projects a, #cx_sb_recents a').forEach(function(a) {{
+      document.querySelectorAll('#cx_sb_projects a, #cx_sb_recents .cx-recent-row').forEach(function(a) {{
         var s = a.getAttribute('data-search') || '';
         a.style.display = (!low || s.indexOf(low) !== -1) ? 'flex' : 'none';
       }});

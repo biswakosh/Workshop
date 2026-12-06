@@ -673,6 +673,12 @@ def handle_admin_request(
             return 403, "text/html; charset=utf-8", render_admin_shell("Access Denied", "dashboard", "<div class='ws-card'><p>Administrator privileges required for Public html.</p></div>", current_user, "", "Forbidden"), {}
         return handle_public_html_admin(method, current_user, query, form, files)
 
+    if sub == "/ai-studio":
+        if not current_user_can(current_user, "manage_options"):
+            return 403, "text/html; charset=utf-8", render_admin_shell("Access Denied", "dashboard", "<div class='ws-card'><p>Administrator privileges required for AI Studio.</p></div>", current_user, "", "Forbidden"), {}
+        from ws_admin.views_ai_studio import handle_ai_studio_admin
+        return handle_ai_studio_admin(method, current_user, query, form)
+
     if sub in ("/app-studio", "/baas-models", "/app-builder", "/api-keys"):
         if not current_user_can(current_user, "manage_options"):
             return 403, "text/html; charset=utf-8", render_admin_shell("Access Denied", "dashboard", "<div class='ws-card'><p>Administrator privileges required for App Studio.</p></div>", current_user, "", "Forbidden"), {}

@@ -20,6 +20,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -29,10 +30,23 @@ from typing import Any
 from urllib.parse import urlparse
 
 import ws_config
+
+BKCODE_RUNTIME_DIR = Path(__file__).resolve().parents[1] / "BK Code"
+if str(BKCODE_RUNTIME_DIR) not in sys.path:
+    sys.path.insert(0, str(BKCODE_RUNTIME_DIR))
+from bkcode_runtime.ollama_manager import (
+    DEFAULT_URL as BKCODE_OLLAMA_URL,
+    ollama_binary as bkcode_ollama_binary,
+    qwen_catalog as bkcode_qwen_catalog,
+    start_model_pull as bkcode_start_model_pull,
+    start_runtime as bkcode_start_ollama,
+)
+from bkcode_runtime.providers import PROVIDERS as BKCODE_PROVIDERS, cloud_catalog as bkcode_cloud_catalog, provider_key_status
+
 from ws_includes.db import get_option, update_option, wsdb
 from ws_includes.formatting import now_iso, slugify
 
-MODEL_NAME_RE = re.compile(r"^[a-zA-Z0-9._:/-]{2,96}$")
+MODEL_NAME_RE = re.compile(r"^[a-zA-Z0-9._:/-]{2,200}$")
 GGUF_NAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,120}\.gguf$", re.IGNORECASE)
 ALLOWED_ENGINE_HOSTS = {"127.0.0.1", "localhost", "::1"}
 ALLOWED_DOWNLOAD_HOSTS = {
@@ -47,9 +61,13 @@ ALLOWED_DOWNLOAD_HOSTS = {
 DEFAULT_AI_SETTINGS: dict[str, Any] = {
     "default_backend": "auto",
     "default_model": "workshop-offline-core",
-    "ollama_url": "http://127.0.0.1:11434",
+    "ollama_url": BKCODE_OLLAMA_URL,
     "openai_local_url": "http://127.0.0.1:8080/v1",
     "offline_only": True,
+    "cloud_enabled": False,
+    "model_team_enabled": False,
+    "model_team_members": [],
+    "cloud_provider": "openrouter",
     "temperature": 0.4,
     "max_tokens": 1024,
     "system_prompt": (
@@ -342,7 +360,8 @@ def save_ai_settings(form: dict[str, Any]) -> tuple[bool, str]:
         return False, f"Local OpenAI-compatible URL rejected: {oa_url}"
 
     backend = str(form.get("default_backend", cur["default_backend"]) or "auto").strip()
-    if backend not in ("auto", "ollama", "openai_local", "llama_cpp", "transformers", "offline_core"):
+    valid_cloud_backends = {str(p["id"]) for p in BKCODE_PROVIDERS} | {"openai"}
+    if backend not in ({"auto", "ollama", "openai_local", "llama_cpp", "transformers", "offline_core"} | valid_cloud_backends):
         backend = "auto"
 
     model_id = str(form.get("default_model", cur["default_model"]) or "workshop-offline-core").strip()
@@ -363,6 +382,18 @@ def save_ai_settings(form: dict[str, Any]) -> tuple[bool, str]:
 
     sys_prompt = str(form.get("system_prompt", cur["system_prompt"]) or DEFAULT_AI_SETTINGS["system_prompt"]).strip()[:2000]
     offline_only = bool(form.get("offline_only")) if ("offline_only_present" in form or "offline_only" in form) else bool(cur.get("offline_only", True))
+    cloud_enabled = bool(form.get("cloud_enabled")) if ("cloud_enabled_present" in form or "cloud_enabled" in form) else bool(cur.get("cloud_enabled", False))
+    team_enabled = bool(form.get("model_team_enabled")) if ("model_team_enabled_present" in form or "model_team_enabled" in form) else bool(cur.get("model_team_enabled", False))
+    raw_team = form.get("model_team_members", [] if "model_team_members_present" in form else cur.get("model_team_members", []))
+    if isinstance(raw_team, str):
+        raw_team = [raw_team]
+    team_members: list[str] = []
+    for member in raw_team if isinstance(raw_team, (list, tuple)) else []:
+        mid = str(member or "").strip()
+        if MODEL_NAME_RE.fullmatch(mid) and mid not in team_members:
+            team_members.append(mid)
+        if len(team_members) >= 2:
+            break
 
     updated = {
         "default_backend": backend,
@@ -370,6 +401,10 @@ def save_ai_settings(form: dict[str, Any]) -> tuple[bool, str]:
         "ollama_url": ol_url,
         "openai_local_url": oa_url,
         "offline_only": offline_only,
+        "cloud_enabled": cloud_enabled,
+        "model_team_enabled": team_enabled,
+        "model_team_members": team_members,
+        "cloud_provider": "openrouter",
         "temperature": round(temp, 2),
         "max_tokens": max_tok,
         "system_prompt": sys_prompt,
@@ -432,7 +467,7 @@ def _pkg_available(pkg: str) -> bool:
 
 def detect_ai_engines(probe_network: bool = True) -> dict[str, Any]:
     cfg = get_ai_settings()
-    ollama_bin = shutil.which("ollama") or ""
+    ollama_bin = bkcode_ollama_binary()
     llama_server_bin = shutil.which("llama-server") or shutil.which("llama-cli") or ""
     has_llama_cpp_py = _pkg_available("llama_cpp")
     has_transformers = _pkg_available("transformers")
@@ -441,6 +476,8 @@ def detect_ai_engines(probe_network: bool = True) -> dict[str, Any]:
 
     ollama_online = False
     ollama_models: list[str] = []
+    if probe_network and cfg["ollama_url"].rstrip("/") == BKCODE_OLLAMA_URL and ollama_bin:
+        bkcode_start_ollama(wait_seconds=3.0)
     if probe_network:
         ok, _, data = _http_json(f"{cfg['ollama_url']}/api/tags", timeout=0.8)
         if ok and isinstance(data, dict):
@@ -462,6 +499,14 @@ def detect_ai_engines(probe_network: bool = True) -> dict[str, Any]:
                     openai_local_models.append(str(m["id"]))
 
     gguf_files = list_local_gguf_models()
+    bkcode_dir = Path(__file__).resolve().parents[1] / "BK Code"
+    openhands_sdk = bkcode_dir / ".venv" / "Lib" / "site-packages" / "openhands" / "sdk" / "__init__.py"
+    try:
+        from bkcode_runtime.rea_bridge import rea_status
+
+        rea_info = rea_status()
+    except Exception:
+        rea_info = {"available": False, "node": "", "version": ""}
 
     return {
         "offline_core": {
@@ -500,12 +545,25 @@ def detect_ai_engines(probe_network: bool = True) -> dict[str, Any]:
             "torch": has_torch,
             "onnxruntime": has_onnx,
         },
+        "openhands": {
+            "label": "OpenHands Agent SDK",
+            "available": openhands_sdk.is_file(),
+            "online": openhands_sdk.is_file(),
+            "note": "Model reasoning via OpenHands; Workshop tools retain file approval and path safeguards.",
+        },
+        "rea": {
+            "label": "REA Reverse Engineering",
+            "available": bool(rea_info.get("available")),
+            "online": bool(rea_info.get("available")),
+            "note": f"REA {rea_info.get('version') or 'not installed'} · scoped JS/Electron and artifact analysis",
+        },
         "gguf_files": gguf_files,
     }
 
 
 def list_available_models(probe_network: bool = True) -> list[dict[str, Any]]:
     engines = detect_ai_engines(probe_network=probe_network)
+    cfg = get_ai_settings()
     installed_ollama = set(engines["ollama"]["models"])
     installed_oa = set(engines["openai_local"]["models"])
     installed_gguf = {g["id"]: g for g in engines["gguf_files"]}
@@ -530,6 +588,38 @@ def list_available_models(probe_network: bool = True) -> list[dict[str, Any]]:
             item["installed"] = False
             item["runtime_ready"] = False
         out.append(item)
+
+    for item in bkcode_qwen_catalog(installed_ollama):
+        if item["id"] not in seen:
+            seen.add(item["id"])
+            out.append(item)
+
+    if not cfg.get("offline_only") and cfg.get("cloud_enabled"):
+        for cloud_model in bkcode_cloud_catalog():
+            if not cloud_model.get("open_weight_hint"):
+                continue
+            model_id = str(cloud_model["id"])
+            provider_id = str(cloud_model.get("provider_id") or "openrouter")
+            full_id = f"{provider_id}/{model_id}"
+            if full_id in seen:
+                continue
+            seen.add(full_id)
+            out.append({
+                "id": full_id,
+                "name": str(cloud_model.get("name") or model_id),
+                "family": f"Cloud · {cloud_model.get('provider_name', 'Provider')} · {cloud_model.get('provider', 'model')}",
+                "backend": provider_id,
+                "category": "cloud-open-weight",
+                "params": str(cloud_model.get("context_length") or "Hosted"),
+                "ram_gb": "Cloud",
+                "license": str(cloud_model.get("license") or "Check upstream model license"),
+                "languages": "Cloud hosted",
+                "summary": "Hosted catalog entry; availability, pricing, and license depend on its provider.",
+                "ollama_tag": "",
+                "gguf_url": "",
+                "installed": False,
+                "runtime_ready": bool(os.environ.get(next((p["api_key_env"] for p in provider_key_status() if p["id"] == provider_id), ""))),
+            })
 
     for om in sorted(installed_ollama):
         if om not in seen:
@@ -598,38 +688,20 @@ def pull_ollama_model(model_tag: str) -> tuple[bool, str]:
         return False, "Invalid Ollama model name."
     cfg = get_ai_settings()
     if cfg.get("offline_only"):
-        # Check if Ollama daemon is reachable locally; pulling downloads weights from Ollama registry
-        ok_ping, _, _ = _http_json(f"{cfg['ollama_url']}/api/tags", timeout=0.8)
-        if not ok_ping:
-            return False, (
-                f"Ollama server is not running at {cfg['ollama_url']}. "
-                "On your machine, install Ollama (ollama.com), run `ollama serve`, or disable Strict Air-Gapped Offline Mode before pulling."
-            )
+        return False, "Strict Offline Mode blocks model downloads. Temporarily turn it off, install the model, then turn it back on for offline use."
+    if cfg["ollama_url"].rstrip("/") == BKCODE_OLLAMA_URL:
+        return bkcode_start_model_pull(tag)
+
+    # Preserve compatibility with an externally managed local Ollama server.
     ok, code, res = _http_json(
         f"{cfg['ollama_url']}/api/pull",
         method="POST",
         payload={"name": tag, "stream": False},
-        timeout=120.0,
+        timeout=1800.0,
     )
     if ok:
         return True, f"Ollama pulled '{tag}' successfully."
-    ollama_bin = shutil.which("ollama")
-    if ollama_bin:
-        try:
-            proc = subprocess.run(
-                [ollama_bin, "pull", tag],
-                capture_output=True,
-                text=True,
-                timeout=120,
-                shell=False,
-            )
-            if proc.returncode == 0:
-                return True, f"Pulled '{tag}' via Ollama CLI."
-            return False, (proc.stderr or proc.stdout or f"Ollama pull failed ({proc.returncode}).").strip()[:300]
-        except Exception as exc:
-            return False, f"Ollama CLI error: {exc}"
-    return False, f"Could not reach local Ollama daemon ({cfg['ollama_url']}): {res}"
-
+    return False, f"Could not pull '{tag}' from configured Ollama server ({code}): {res}"
 
 def download_gguf_model(url: str, filename: str = "") -> tuple[bool, str]:
     cfg = get_ai_settings()

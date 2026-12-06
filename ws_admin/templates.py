@@ -158,6 +158,7 @@ def _subnav_icon_svg(skey: str) -> str:
         "docs": ("#34d399", '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 7h8M8 11h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
         "site-health": ("#fb7185", '<path d="M3 12h4l3-7 4 14 3-7h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'),
         # Studio sub-items
+        "ai-studio": ("#a855f7", '<path d="M12 3l2.2 5.3L19.5 10.5l-5.3 2.2L12 18l-2.2-5.3L4.5 10.5l5.3-2.2z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>'),
         "app-studio": ("#22d3ee", '<polygon points="6 4 20 12 6 20 6 4" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>'),
         "baas-models": ("#c084fc", '<rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M3 10h18M9 10v10" stroke="currentColor" stroke-width="1.8"/>'),
         "project-dbs": ("#34d399", '<ellipse cx="12" cy="5.5" rx="7.5" ry="2.8" stroke="currentColor" stroke-width="1.8"/><path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8" stroke="currentColor" stroke-width="1.8"/>'),
@@ -270,6 +271,7 @@ def render_admin_shell(
             ("site-health", "Site Health", "/ws-admin/site-health"),
         ]),
         ("app-studio", "Studio", "/ws-admin/app-studio", [
+            ("ai-studio", "AI Studio (Offline)", "/ws-admin/ai-studio"),
             ("app-studio", "Apps & Runtime", "/ws-admin/app-studio"),
             ("baas-models", "Backend Data Models", "/ws-admin/baas-models"),
             ("project-dbs", "Project Databases", "/ws-admin/database?tab=projects&ctx=studio"),

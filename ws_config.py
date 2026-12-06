@@ -98,6 +98,15 @@ def load_db_config() -> dict[str, Any]:
             default_cfg["sqlite_path"] = default_local_db
         else:
             sq_path = Path(sq_raw)
+            if os.name == "nt" and sq_raw.startswith("/app/"):
+                # Container-style paths stored in db-config.json should resolve
+                # to the matching drive-root path on Windows (for example,
+                # /app/applet/... -> C:\app\applet\...).
+                drive_root = Path(BASE_DIR.anchor)
+                windows_path = drive_root.joinpath(*sq_raw.lstrip("/").split("/"))
+                if windows_path.is_file():
+                    sq_path = windows_path
+                    default_cfg["sqlite_path"] = str(windows_path)
             if not sq_path.is_file() and sq_raw.startswith("/app/") and BASE_DIR != Path("/app/applet"):
                 default_cfg["sqlite_path"] = default_local_db
     return default_cfg
