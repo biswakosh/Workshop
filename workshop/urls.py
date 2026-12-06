@@ -67,18 +67,45 @@ def _clear_cookie_flags(is_https: bool) -> str:
     )
 
 
+def _extract_request_hosts(req_headers: dict[str, str]) -> set[str]:
+    """Collect normalized hostnames from Host and reverse-proxy forwarded host headers."""
+    import re as _re
+
+    hosts: set[str] = set()
+    for hdr in ("host", "x-forwarded-host", "x-original-host", "x-host"):
+        raw = req_headers.get(hdr, "")
+        for part in str(raw).split(","):
+            h = part.strip().split(":")[0].lower()
+            if h:
+                hosts.add(h)
+    fwd = req_headers.get("forwarded", "")
+    if fwd:
+        for m in _re.findall(r'host="?([^";,\s]+)', fwd, _re.IGNORECASE):
+            h = m.split(":")[0].lower()
+            if h:
+                hosts.add(h)
+    if "localhost" in hosts or "127.0.0.1" in hosts:
+        hosts.update({"localhost", "127.0.0.1"})
+    return hosts
+
+
 def _is_same_origin_post(method: str, req_headers: dict[str, str], path: str) -> bool:
     """Reject cross-origin cookie-authenticated POST mutations against admin/login endpoints."""
     if method != "POST":
         return True
     if not path.startswith(("/ws-admin", "/wp-admin", "/ws-login", "/ws-signup")):
         return True
-    host = (req_headers.get("host") or "").split(":")[0].lower()
+    allowed_hosts = _extract_request_hosts(req_headers)
     origin = (req_headers.get("origin") or "").strip()
-    if origin and origin != "null" and host:
+    if origin and origin != "null" and allowed_hosts:
         from urllib.parse import urlparse as _urlp
         o_host = (_urlp(origin).hostname or "").lower()
-        if o_host and o_host != host:
+        if o_host and o_host not in allowed_hosts:
+            # Allow unauthenticated login/signup form POSTs behind proxies that strip X-Forwarded-Host
+            if path.startswith(("/ws-login", "/ws-signup", "/wp-login.php", "/wp-signup.php")):
+                referer = (req_headers.get("referer") or "").strip()
+                if not referer or (_urlp(referer).hostname or "").lower() == o_host:
+                    return True
             return False
     return True
 

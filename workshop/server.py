@@ -108,9 +108,16 @@ class WorkshopHTTPHandler(BaseHTTPRequestHandler):
 
         cookies: dict[str, str] = {}
         if "Cookie" in self.headers:
-            sc = SimpleCookie()
-            sc.load(self.headers["Cookie"])
-            cookies = {k: m.value for k, m in sc.items()}
+            raw_ck = self.headers["Cookie"]
+            try:
+                sc = SimpleCookie()
+                sc.load(raw_ck)
+                cookies = {k: m.value for k, m in sc.items()}
+            except Exception:
+                for item in raw_ck.split(";"):
+                    if "=" in item:
+                        ck, cv = item.strip().split("=", 1)
+                        cookies[ck.strip()] = cv.strip()
 
         form: dict[str, Any] = {}
         files: dict[str, dict[str, Any]] = {}

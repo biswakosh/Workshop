@@ -48,6 +48,10 @@ class WorkshopSecurityEngine:
         if not settings.get("waf_enabled", True):
             return True, ""
 
+        # Authenticated administrators are trusted and should never be blocked by WAF on admin panels
+        if is_authenticated_admin:
+            return True, ""
+
         # Check request size (minimum 64 MB for multipart/upload endpoints so app/theme/plugin ZIPs succeed)
         content_len = int(headers.get("content-length", 0) or 0)
         ctype = str(headers.get("content-type", "")).lower()

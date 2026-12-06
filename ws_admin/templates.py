@@ -1434,6 +1434,9 @@ def render_login_page(
             <button type="button" onclick="var p=document.getElementById('user_pass');if(p.type==='password'){{p.type='text';this.textContent='Hide';}}else{{p.type='password';this.textContent='Show';}}" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);border:none;background:transparent;color:#64748b;font-size:12px;font-weight:600;cursor:pointer;padding:4px 6px;">Show</button>
           </div>
           {save_controls_html}
+          <div style="margin-bottom:14px;padding:8px 12px;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:6px;font-size:12px;color:#475569;">
+            <strong>Default Admin Credentials:</strong> Username <code style="background:#e2e8f0;padding:1px 4px;border-radius:3px;">admin</code> &middot; Password <code style="background:#e2e8f0;padding:1px 4px;border-radius:3px;">Workshop@2026!</code>
+          </div>
           <button type="submit" class="btn-primary">Sign In with Password</button>
         </form>
         """
