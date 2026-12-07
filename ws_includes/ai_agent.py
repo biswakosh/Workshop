@@ -19,19 +19,28 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+from urllib.parse import urlparse
 
 import ws_config
 
 BKCODE_RUNTIME_DIR = Path(ws_config.BASE_DIR).resolve() / "BK Code"
 if str(BKCODE_RUNTIME_DIR) not in sys.path:
     sys.path.insert(0, str(BKCODE_RUNTIME_DIR))
-from bkcode_runtime.providers import provider_completion
-from bkcode_runtime.openhands_adapter import completion as openhands_completion
+from bkcode_runtime.providers import first_configured_provider, provider_completion, provider_completion_with_tools
+from bkcode_runtime.openhands_adapter import completion as openhands_completion, completion_with_tools as openhands_completion_with_tools
+from bkcode_runtime.ollama_manager import active_ollama_url, local_models as ollama_local_models
+from bkcode_runtime.autonomous_engine import (
+    execute_offline_autonomous_task,
+    get_bkcode_settings,
+    parse_agent_tool_calls,
+)
 
 from ws_includes.ai_studio import (
     _call_llama_cpp_python,
@@ -138,23 +147,54 @@ def resolve_workspace_path(rel_path: str, allow_protected_read: bool = False) ->
     return True, target, clean, ""
 
 
+SOURCE_SKIP_DIRS = SKIP_DIRS | {
+    "ws_vendor",
+    ".models",
+    "bin",
+    "aistudio",
+    "logs",
+    ".keystore",
+    ".logs",
+}
+
+BINARY_NON_SOURCE_EXTS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp",
+    ".woff", ".woff2", ".ttf", ".eot", ".otf",
+    ".pdf", ".zip", ".tar", ".gz", ".7z", ".rar",
+    ".mp3", ".mp4", ".wav", ".ogg", ".webm",
+    ".exe", ".dll", ".so", ".dylib", ".bin", ".gguf",
+}
+
+
 def list_workspace_projects() -> list[dict[str, str]]:
     base = _base_dir()
     projects: list[dict[str, str]] = [
-        {"key": "", "label": "Full Workspace (All Files)"},
+        {"key": "", "label": "All Source Files (Root)"},
     ]
     pub_dir = base / "public_html"
     if pub_dir.is_dir():
         for child in sorted(pub_dir.iterdir()):
             if child.is_dir() and not child.name.startswith("."):
                 projects.append({"key": f"public_html/{child.name}", "label": f"public_html/{child.name}"})
-    for top in ("workshop", "ws_admin", "ws_includes", "ws_compat", "Tunnel", "Desktop"):
+    apps_dir = base / "ws-content" / "apps"
+    if apps_dir.is_dir():
+        for child in sorted(apps_dir.iterdir()):
+            if child.is_dir() and not child.name.startswith("."):
+                projects.append({"key": f"ws-content/apps/{child.name}", "label": f"apps/{child.name}"})
+    themes_dir = base / "ws-content" / "themes"
+    if themes_dir.is_dir():
+        for child in sorted(themes_dir.iterdir()):
+            if child.is_dir() and not child.name.startswith("."):
+                projects.append({"key": f"ws-content/themes/{child.name}", "label": f"themes/{child.name}"})
+    if (base / "ws-content" / "plugins").is_dir():
+        projects.append({"key": "ws-content/plugins", "label": "ws-content/plugins/"})
+    for top in ("workshop", "ws_admin", "ws_includes", "ws_compat", "BK Code", "src", "Tunnel", "Desktop", "docs"):
         if (base / top).is_dir():
             projects.append({"key": top, "label": f"{top}/"})
     return projects
 
 
-def list_workspace_files(rel_dir: str = "", max_items: int = 120) -> tuple[bool, list[dict[str, Any]], str]:
+def list_workspace_files(rel_dir: str = "", max_items: int = 120, source_only: bool = False) -> tuple[bool, list[dict[str, Any]], str]:
     ok, target, clean, err = resolve_workspace_path(rel_dir, allow_protected_read=True)
     if not ok or target is None:
         return False, [], err
@@ -168,14 +208,20 @@ def list_workspace_files(rel_dir: str = "", max_items: int = 120) -> tuple[bool,
         }], ""
 
     base = _base_dir()
+    skip_set = SOURCE_SKIP_DIRS if source_only else SKIP_DIRS
     out: list[dict[str, Any]] = []
     for root, dirs, files in os.walk(target):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith(".git"))
+        dirs[:] = sorted(d for d in dirs if d not in skip_set and not d.startswith(".git"))
+        if source_only and Path(root).resolve() == base and not clean:
+            # Skip static asset bulk directories at workspace root when listing all source files
+            dirs[:] = [d for d in dirs if d not in ("public",)]
         for fname in sorted(files):
             fp = Path(root) / fname
             rel = fp.relative_to(base).as_posix()
             low = fname.lower()
-            if low in PROTECTED_EXACT_NAMES or low.startswith(".env.") or low.endswith(PROTECTED_SUFFIXES):
+            if low in PROTECTED_EXACT_NAMES or (low.startswith(".env.") and low != ".env.example") or low.endswith(PROTECTED_SUFFIXES):
+                continue
+            if source_only and fp.suffix.lower() in BINARY_NON_SOURCE_EXTS:
                 continue
             out.append({
                 "path": rel,
@@ -257,6 +303,8 @@ def stage_or_build_edit(
     target_snippet: str = "",
     replacement_snippet: str = "",
     summary: str = "",
+    allow_short_override: bool = False,
+    edits: list[dict[str, str]] | None = None,
 ) -> tuple[bool, dict[str, Any] | None, str]:
     ok, target, clean, err = resolve_workspace_path(rel_path, allow_protected_read=False)
     if not ok or target is None or not clean:
@@ -270,19 +318,25 @@ def stage_or_build_edit(
         except Exception as exc:
             return False, None, f"Failed reading existing file '{clean}': {exc}"
 
-    if target_snippet and existed:
+    if edits and existed:
+        final_text = old_text
+        for chunk in edits:
+            t_snip = str(chunk.get("target") or "")
+            r_snip = str(chunk.get("replacement") or "")
+            if not t_snip or t_snip not in final_text:
+                return False, None, f"Target snippet not found in '{clean}': {t_snip[:80]}"
+            final_text = final_text.replace(t_snip, r_snip, 1)
+    elif target_snippet and existed:
         if target_snippet not in old_text:
             return False, None, f"Target snippet not found in '{clean}'."
         final_text = old_text.replace(target_snippet, replacement_snippet, 1)
     elif new_content is not None:
         final_text = str(new_content)
-        # Anti-wipeout safeguard: protect large existing files from accidental truncation/destruction
-        if existed and not target_snippet and len(old_text.splitlines()) > 50 and len(final_text.splitlines()) < 8:
+        if not allow_short_override and existed and not target_snippet and len(old_text.splitlines()) > 50 and len(final_text.splitlines()) < 8:
             return False, None, f"Prevented accidental wipeout of '{clean}' ({len(old_text.splitlines())} lines). Use targeted snippet replacement instead of clearing the whole file."
     else:
         return False, None, "No file content or replacement provided."
 
-    # Validate Python AST syntax before staging to guarantee no syntax errors are introduced
     if clean.endswith(".py"):
         try:
             ast.parse(final_text)
@@ -306,23 +360,103 @@ def stage_or_build_edit(
     return True, edit_obj, ""
 
 
+def stage_delete_path(rel_path: str, summary: str = "") -> tuple[bool, list[dict[str, Any]], str]:
+    """Stage deletion for a single workspace file OR an entire directory/project with rollback backups."""
+    ok, target, clean, err = resolve_workspace_path(rel_path, allow_protected_read=False)
+    if not ok or target is None or not clean:
+        return False, [], err or "Specify a valid file or directory path inside the workspace."
+    if not target.exists():
+        return False, [], f"Target '{clean}' does not exist in workspace."
+
+    if target.is_file():
+        old_text = target.read_text(encoding="utf-8", errors="replace")
+        diff_txt = _compute_diff(clean, old_text, "")
+        return True, [{
+            "rel_path": clean,
+            "action": "delete",
+            "existed": True,
+            "summary": summary or f"Delete file {clean}",
+            "new_content": "",
+            "diff": diff_txt,
+        }], ""
+
+    if target.is_dir():
+        edits: list[dict[str, Any]] = []
+        children = [c for c in sorted(target.rglob("*")) if c.is_file()]
+        for child in children[:300]:
+            try:
+                rel_child = str(child.relative_to(_base_dir())).replace("\\", "/")
+                old_text = child.read_text(encoding="utf-8", errors="replace")
+                diff_txt = _compute_diff(rel_child, old_text, "")
+                edits.append({
+                    "rel_path": rel_child,
+                    "action": "delete",
+                    "existed": True,
+                    "summary": f"Delete {rel_child} (part of {clean})",
+                    "new_content": "",
+                    "diff": diff_txt,
+                })
+            except Exception:
+                pass
+        edits.append({
+            "rel_path": clean,
+            "action": "delete_dir",
+            "existed": True,
+            "summary": summary or f"Delete directory {clean}",
+            "new_content": "",
+            "diff": f"--- a/{clean}\n+++ /dev/null\n@@ -1 +0,0 @@\n- Removed directory {clean} ({len(edits)} files deleted)",
+        })
+        return True, edits, ""
+
+    return False, [], f"Unsupported target type for '{clean}'."
+
+
+def stage_delete_file(rel_path: str, summary: str = "") -> tuple[bool, dict[str, Any] | None, str]:
+    ok, edits, err = stage_delete_path(rel_path, summary=summary)
+    if not ok or not edits:
+        return False, None, err
+    return True, edits[0], ""
+
+
 def apply_workspace_edit(edit_obj: dict[str, Any], run_id: int = 0) -> tuple[bool, str]:
     _ensure_agent_tables()
     rel_path = str(edit_obj.get("rel_path", ""))
+    action = str(edit_obj.get("action", "edit")).lower()
     ok, target, clean, err = resolve_workspace_path(rel_path, allow_protected_read=False)
     if not ok or target is None or not clean:
         return False, err or "Invalid file path."
 
-    existed = target.is_file()
+    existed = target.is_file() or target.is_dir()
     prev_text = ""
-    if existed:
+    if target.is_file():
         prev_text = target.read_text(encoding="utf-8", errors="replace")
 
     p = ws_config.WS_TABLE_PREFIX
-    wsdb.execute(
-        f"INSERT INTO {p}ai_file_backups (run_id, rel_path, existed, previous_content, created_at) VALUES (?, ?, ?, ?, ?)",
-        (int(run_id), clean, 1 if existed else 0, prev_text, now_iso()),
-    )
+    try:
+        wsdb.execute(
+            f"INSERT INTO {p}ai_file_backups (run_id, rel_path, existed, previous_content, created_at) VALUES (?, ?, ?, ?, ?)",
+            (int(run_id), clean, 1 if existed else 0, prev_text, now_iso()),
+        )
+    except Exception:
+        pass
+
+    if action in ("delete", "delete_file"):
+        if target.is_file():
+            target.unlink(missing_ok=True)
+            return True, f"Deleted file {clean}"
+        elif target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+            return True, f"Deleted directory {clean}"
+        return True, f"Removed {clean}"
+
+    if action == "delete_dir":
+        if target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+            return True, f"Deleted directory {clean}"
+        elif target.is_file():
+            target.unlink(missing_ok=True)
+            return True, f"Deleted file {clean}"
+        return True, f"Removed {clean}"
 
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(str(edit_obj.get("new_content", "")), encoding="utf-8")
@@ -789,6 +923,59 @@ def run_safe_project_build(project_rel: str) -> tuple[bool, str]:
         return False, f"Build error: {exc}"
 
 
+SAFE_DEV_COMMANDS = {
+    "python": sys.executable,
+    "python3": sys.executable,
+    "node": "node",
+    "npm": "npm",
+    "npx": "npx",
+    "git": "git",
+    "pytest": "pytest",
+    "ls": "ls",
+}
+
+
+def run_safe_workspace_command(command: str, args: list[str] | None = None, rel_cwd: str = "") -> tuple[bool, str]:
+    """Run an allowlisted verification/build command strictly inside workspace root (shell=False)."""
+    cmd_key = str(command or "").strip().lower()
+    if cmd_key not in SAFE_DEV_COMMANDS:
+        return False, f"Command '{cmd_key}' is not in the allowlisted engineering tools ({', '.join(sorted(SAFE_DEV_COMMANDS))})."
+    ok_c, cwd_path, clean_cwd, err_c = resolve_workspace_path(rel_cwd, allow_protected_read=True)
+    if not ok_c or cwd_path is None or not cwd_path.is_dir():
+        return False, err_c or f"Working directory '{clean_cwd}' not found."
+
+    exe = SAFE_DEV_COMMANDS[cmd_key]
+    if exe != sys.executable:
+        resolved_exe = shutil.which(exe)
+        if not resolved_exe:
+            return False, f"Binary '{exe}' is not installed on host."
+        exe = resolved_exe
+
+    clean_args: list[str] = []
+    for a in (args or [])[:16]:
+        s = str(a)
+        if any(bad in s for bad in ("\x00", "..")):
+            return False, "Rejected unsafe command argument."
+        clean_args.append(s)
+
+    if cmd_key in ("python", "python3") and clean_args and clean_args[0] == "-c":
+        return False, "Arbitrary inline `python -c` execution is blocked; run `-m py_compile` or `-m unittest`."
+
+    try:
+        proc = subprocess.run(
+            [exe, *clean_args],
+            cwd=str(cwd_path),
+            capture_output=True,
+            text=True,
+            timeout=45,
+            shell=False,
+        )
+        out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-2500:]
+        return (proc.returncode == 0), f"Exit {proc.returncode} ({cmd_key} {' '.join(clean_args)}):\n{out or '(no output)'}"
+    except Exception as exc:
+        return False, f"Command failed: {exc}"
+
+
 def _extract_file_mentions(prompt: str) -> list[str]:
     candidates = re.findall(r"[a-zA-Z0-9_./-]+\.(?:py|tsx|ts|jsx|js|html|htm|css|php|json|md|sh|toml)", prompt or "")
     out: list[str] = []
@@ -899,80 +1086,155 @@ def _apply_model_team(
     return primary_text, f"{primary_route}+team:{len(reviews)}"
 
 
-def _call_active_llm(
+BKCODE_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {"type": "function", "function": {"name": "list_files", "description": "List source files inside a relative workspace directory.", "parameters": {"type": "object", "properties": {"dir": {"type": "string", "description": "Relative directory path (empty for root)."}}, "required": []}}},
+    {"type": "function", "function": {"name": "search_code", "description": "Search workspace source files for a symbol or text snippet.", "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "dir": {"type": "string"}}, "required": ["query"]}}},
+    {"type": "function", "function": {"name": "read_file", "description": "Read a file with line numbers.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "start": {"type": "integer"}, "end": {"type": "integer"}}, "required": ["path"]}}},
+    {"type": "function", "function": {"name": "write_file", "description": "Create or write a full source file inside the workspace.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}, "summary": {"type": "string"}}, "required": ["path", "content"]}}},
+    {"type": "function", "function": {"name": "edit_file", "description": "Apply targeted single or multi-hunk replacements in an existing file.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "target": {"type": "string"}, "replacement": {"type": "string"}, "edits": {"type": "array", "items": {"type": "object", "properties": {"target": {"type": "string"}, "replacement": {"type": "string"}}}}, "summary": {"type": "string"}}, "required": ["path"]}}},
+    {"type": "function", "function": {"name": "delete_file", "description": "Safely delete a workspace file or directory with rollback backup.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "summary": {"type": "string"}}, "required": ["path"]}}},
+    {"type": "function", "function": {"name": "delete_path", "description": "Safely delete a workspace file OR directory/project folder with rollback backup.", "parameters": {"type": "object", "properties": {"path": {"type": "string", "description": "Relative file or directory path"}, "summary": {"type": "string"}}, "required": ["path"]}}},
+    {"type": "function", "function": {"name": "run_command", "description": "Run allowlisted dev verification command (python3, node, npm, git, pytest, ls) inside workspace.", "parameters": {"type": "object", "properties": {"command": {"type": "string"}, "args": {"type": "array", "items": {"type": "string"}}, "cwd": {"type": "string"}}, "required": ["command"]}}},
+    {"type": "function", "function": {"name": "run_diagnostics", "description": "Verify Python syntax, JSON configs, SQLite integrity, and project builds.", "parameters": {"type": "object", "properties": {"scope": {"type": "string"}}, "required": []}}},
+    {"type": "function", "function": {"name": "build_project", "description": "Run npm build inside a public_html project folder.", "parameters": {"type": "object", "properties": {"scope": {"type": "string"}}, "required": ["scope"]}}},
+    {"type": "function", "function": {"name": "rea_analyze_app", "description": "Run REA 7.0.0 reverse-engineering analysis on a local app or artifact.", "parameters": {"type": "object", "properties": {"target": {"type": "string"}, "kind": {"type": "string"}}, "required": ["target"]}}},
+    {"type": "function", "function": {"name": "repair_errors", "description": "Inspect crash logs and auto-repair Python/JSON/Vite syntax issues.", "parameters": {"type": "object", "properties": {"scope": {"type": "string"}}, "required": []}}},
+    {"type": "function", "function": {"name": "todo_plan", "description": "Publish/update a structured step-by-step execution checklist.", "parameters": {"type": "object", "properties": {"title": {"type": "string"}, "detail": {"type": "string"}}, "required": ["title"]}}},
+    {"type": "function", "function": {"name": "final", "description": "Return the final response to the user in their language.", "parameters": {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]}}},
+]
+
+_CLOUD_PREFIXES = {
+    "openrouter", "huggingface", "together_ai", "fireworks_ai",
+    "deepinfra", "groq", "gemini", "anthropic", "openai_api",
+    "deepseek", "qwencloud", "openai",
+}
+
+
+def _is_local_openai_ready(base_url: str, timeout: float = 0.35) -> bool:
+    import urllib.request
+    raw = str(base_url or "").strip().rstrip("/")
+    if not raw:
+        return False
+    models_url = f"{raw}/models" if raw.endswith("/v1") else f"{raw}/v1/models"
+    try:
+        req = urllib.request.Request(models_url, headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status != 200:
+                return False
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            return isinstance(data, dict) and ("data" in data or "models" in data)
+    except Exception:
+        return False
+
+
+def _call_active_llm_with_tools(
     model_id: str,
     backend: str,
     messages: list[dict[str, str]],
     cfg: dict[str, Any],
     enable_team: bool = True,
-) -> tuple[bool, str, str]:
-    cloud_prefixes = {"openrouter", "huggingface", "together_ai", "fireworks_ai", "deepinfra", "groq", "qwencloud", "openai"}
+    tools: list[dict[str, Any]] | None = None,
+) -> tuple[bool, str, list[dict[str, Any]], str]:
+    """Call active local or cloud LLM returning (ok, text, native_tool_calls, route)."""
+    # Auto-Hybrid routing: Local Ollama -> Online Cloud (when enabled) -> Offline Python Cognitive Engine
+    if model_id == "auto-hybrid":
+        ol_models = ollama_local_models()
+        if ol_models:
+            ol_cfg = dict(cfg)
+            ol_cfg["ollama_url"] = active_ollama_url()
+            cand_m = ol_models[0]
+            ok, txt, tcs, route = openhands_completion_with_tools(cand_m, "ollama", messages, ol_cfg, tools=tools)
+            if ok:
+                return True, txt, tcs, f"hybrid:{route}+ollama({cand_m})"
+            ok, txt = _call_ollama(cand_m, messages, ol_cfg)
+            if ok:
+                return True, txt, [], f"hybrid:ollama({cand_m})"
+        if not cfg.get("offline_only") and cfg.get("cloud_enabled"):
+            prov = first_configured_provider()
+            if prov:
+                pid, slug = prov
+                prefix = "openai" if pid == "openai_compatible" else ("openai_api" if pid == "openai_official" else pid)
+                full_mid = f"{prefix}/{slug}"
+                ok_c, txt_c, tcs_c, route_c = openhands_completion_with_tools(full_mid, pid, messages, cfg, tools=tools)
+                if ok_c:
+                    return True, txt_c, tcs_c, f"hybrid:{route_c}+{pid}"
+                ok_c, txt_c, tcs_c, _ = provider_completion_with_tools(
+                    pid, slug, messages,
+                    temperature=float(cfg.get("temperature", 0.2)),
+                    max_tokens=int(cfg.get("max_tokens", 2048)),
+                    tools=tools,
+                )
+                if ok_c:
+                    return True, txt_c, tcs_c, f"hybrid:{pid}"
+        return False, "", [], "offline_core"
+
     inferred_provider, slash, model_slug = model_id.partition("/")
-    if (slash and inferred_provider in cloud_prefixes) or backend == "openrouter":
-        provider_id = inferred_provider if inferred_provider in cloud_prefixes else str(backend)
+    if (slash and inferred_provider in _CLOUD_PREFIXES) or backend == "openrouter":
+        provider_id = inferred_provider if inferred_provider in _CLOUD_PREFIXES else str(backend)
         if provider_id == "openai":
             provider_id = "openai_compatible"
+        elif provider_id == "openai_api":
+            provider_id = "openai_official"
         if not slash:
             model_slug = model_id
         if cfg.get("offline_only") or not cfg.get("cloud_enabled"):
             err = "Cloud inference is disabled. Turn off Strict Offline Mode and enable cloud providers in AI Studio settings."
-            return True, json.dumps({"tool": "final", "answer": err}), provider_id
-        ok_cloud, cloud_text, cloud_error = openhands_completion(
-            model_id,
-            provider_id,
-            messages,
-            cfg,
-        )
-        used_openhands = ok_cloud
+            return True, "", [{"tool": "final", "answer": err}], provider_id
+        ok_cloud, cloud_text, cloud_tcs, cloud_error = openhands_completion_with_tools(model_id, provider_id, messages, cfg, tools=tools)
+        used_oh = ok_cloud
         if not ok_cloud:
-            ok_cloud, cloud_text, cloud_error = provider_completion(
+            ok_cloud, cloud_text, cloud_tcs, cloud_error = provider_completion_with_tools(
                 provider_id,
                 model_slug,
                 messages,
                 temperature=float(cfg.get("temperature", 0.2)),
                 max_tokens=int(cfg.get("max_tokens", 2048)),
+                tools=tools,
             )
         if ok_cloud:
-            route = "openhands" if used_openhands else provider_id
-            if enable_team:
+            route = "openhands" if used_oh else provider_id
+            if enable_team and not cloud_tcs:
                 cloud_text, route = _apply_model_team(model_id, provider_id, messages, cfg, cloud_text, route)
-            return True, cloud_text, route
-        return True, json.dumps({"tool": "final", "answer": cloud_error}), provider_id
+            return True, cloud_text, cloud_tcs, route
+        return True, "", [{"tool": "final", "answer": cloud_error}], provider_id
 
     if backend in ("auto", "llama_cpp") and model_id.startswith("gguf:"):
         ok, txt = _call_llama_cpp_python(model_id, messages, cfg)
         if ok:
             if enable_team:
                 txt, route = _apply_model_team(model_id, "llama_cpp", messages, cfg, txt, "llama_cpp")
-                return True, txt, route
-            return True, txt, "llama_cpp"
-    if backend in ("auto", "ollama") and model_id not in ("", "workshop-offline-core") and not model_id.startswith("gguf:"):
-        ok, txt, _ = openhands_completion(model_id, backend, messages, cfg)
-        if ok:
-            route = "openhands+ollama"
-            if enable_team:
-                txt, route = _apply_model_team(model_id, backend, messages, cfg, txt, route)
-            return True, txt, route
-        ok, txt = _call_ollama(model_id, messages, cfg)
-        if ok:
-            if enable_team:
-                txt, route = _apply_model_team(model_id, backend, messages, cfg, txt, "ollama")
-                return True, txt, route
-            return True, txt, "ollama"
-    if backend in ("auto", "openai_local") and model_id not in ("", "workshop-offline-core") and not model_id.startswith("gguf:"):
-        ok, txt, _ = openhands_completion(model_id, "openai_local", messages, cfg)
-        if ok:
-            route = "openhands+openai_local"
-            if enable_team:
-                txt, route = _apply_model_team(model_id, "openai_local", messages, cfg, txt, route)
-            return True, txt, route
-        ok, txt = _call_openai_local(model_id, messages, cfg)
-        if ok:
-            if enable_team:
-                txt, route = _apply_model_team(model_id, "openai_local", messages, cfg, txt, "openai_local")
-                return True, txt, route
-            return True, txt, "openai_local"
-    if enable_team and cfg.get("model_team_enabled") and model_id in ("", "workshop-offline-core"):
+                return True, txt, [], route
+            return True, txt, [], "llama_cpp"
+    if backend in ("auto", "ollama") and model_id not in ("", "workshop-offline-core", "auto-hybrid") and not model_id.startswith("gguf:"):
+        ol_models = ollama_local_models()
+        if ol_models:
+            ol_cfg = dict(cfg)
+            ol_cfg["ollama_url"] = active_ollama_url()
+            ok, txt, tcs, route = openhands_completion_with_tools(model_id, backend, messages, ol_cfg, tools=tools)
+            if ok:
+                if enable_team and not tcs:
+                    txt, route = _apply_model_team(model_id, backend, messages, ol_cfg, txt, f"{route}+ollama")
+                return True, txt, tcs, route
+            ok, txt = _call_ollama(model_id, messages, ol_cfg)
+            if ok:
+                if enable_team:
+                    txt, route = _apply_model_team(model_id, backend, messages, ol_cfg, txt, "ollama")
+                    return True, txt, [], route
+                return True, txt, [], "ollama"
+    if backend in ("auto", "openai_local") and model_id not in ("", "workshop-offline-core", "auto-hybrid") and not model_id.startswith("gguf:"):
+        if _is_local_openai_ready(str(cfg.get("openai_local_url", ""))):
+            ok, txt, tcs, route = openhands_completion_with_tools(model_id, "openai_local", messages, cfg, tools=tools)
+            if ok:
+                if enable_team and not tcs:
+                    txt, route = _apply_model_team(model_id, "openai_local", messages, cfg, txt, f"{route}+openai_local")
+                return True, txt, tcs, route
+            ok, txt = _call_openai_local(model_id, messages, cfg)
+            if ok:
+                if enable_team:
+                    txt, route = _apply_model_team(model_id, "openai_local", messages, cfg, txt, "openai_local")
+                    return True, txt, [], route
+                return True, txt, [], "openai_local"
+    if enable_team and cfg.get("model_team_enabled") and model_id in ("", "workshop-offline-core", "auto-hybrid"):
         members = cfg.get("model_team_members", [])
         if isinstance(members, str):
             members = [members]
@@ -987,11 +1249,24 @@ def _call_active_llm(
                     primary_backend = "openai_local"
                 elif candidate.startswith("gguf:"):
                     primary_backend = "llama_cpp"
-                elif candidate.partition("/")[0] in cloud_prefixes:
+                elif candidate.partition("/")[0] in _CLOUD_PREFIXES:
                     primary_backend = candidate.partition("/")[0]
                 txt, route = _apply_model_team(primary_id, primary_backend, messages, cfg, txt, route)
-                return True, txt, f"team-primary:{route}"
-    return False, "", "offline_core"
+                return True, txt, [], f"team-primary:{route}"
+    return False, "", [], "offline_core"
+
+
+def _call_active_llm(
+    model_id: str,
+    backend: str,
+    messages: list[dict[str, str]],
+    cfg: dict[str, Any],
+    enable_team: bool = True,
+) -> tuple[bool, str, str]:
+    ok, txt, tcs, route = _call_active_llm_with_tools(model_id, backend, messages, cfg, enable_team=enable_team, tools=None)
+    if not txt and tcs:
+        txt = json.dumps(tcs if len(tcs) > 1 else tcs[0], ensure_ascii=False)
+    return ok, txt, route
 
 
 def _run_llm_agent_loop(
@@ -1003,136 +1278,169 @@ def _run_llm_agent_loop(
     steps: list[dict[str, str]],
     staged_edits: list[dict[str, Any]],
     history: list[dict[str, str]] | None = None,
+    on_step: Callable[[list[dict[str, str]]], None] | None = None,
+    is_cancelled: Callable[[], bool] | None = None,
 ) -> tuple[bool, str, str]:
-    """Allow online local open-source LLMs (Ollama / llama.cpp) to invoke real workspace tools."""
-    ok_files, top_files, _ = list_workspace_files(project_scope, max_items=60)
-    tree_preview = "\n".join(f"- {f['path']} ({f['size']}B)" for f in top_files[:40]) if ok_files else "(empty)"
+    """Autonomous multi-turn engineering loop supporting OpenHands native tool-calling + ReAct fallback."""
+    ok_files, top_files, _ = list_workspace_files(project_scope, max_items=140, source_only=True)
+    tree_preview = "\n".join(f"- {f['path']} ({f['size']}B)" for f in top_files[:60]) if ok_files else "(empty)"
+
+    def push_step(step: dict[str, str]) -> None:
+        steps.append(step)
+        if on_step:
+            try:
+                on_step(steps)
+            except Exception:
+                pass
 
     system_agent = (
-        "You are BKCode Autonomous Coding & Crash Recovery Agent running offline on the user's server.\n"
-        "You have real workspace access. When inspecting, diagnosing, creating, or editing files, "
-        "reply ONLY with a single JSON object matching one of these tool calls:\n"
-        '{"tool":"list_files","dir":"relative/dir"}\n'
-        '{"tool":"search_code","query":"text","dir":""}\n'
-        '{"tool":"read_file","path":"relative/file.py","start":1,"end":120}\n'
-        '{"tool":"run_diagnostics","scope":""}\n'
-        '{"tool":"rea_analyze_app","target":"public_html/reference-app","kind":"application"}\n'
-        '{"tool":"rea_analyze_app","target":"public_html/reference-app/app.asar","kind":"artifact"}\n'
-        '{"tool":"repair_errors","scope":""}\n'
-        '{"tool":"write_file","path":"relative/file","content":"full file content","summary":"short reason"}\n'
-        '{"tool":"edit_file","path":"relative/file","target":"exact old text","replacement":"new text","summary":"short reason"}\n'
-        '{"tool":"final","answer":"Clear final summary in the user language (Bengali or English)."}\n\n'
-        "STRICT CONSTITUTION:\n"
-        "1. ALL CODE, MARKUP, SCRIPTS, IDENTIFIERS, COMMENTS, AND ARTIFACTS MUST BE IN STANDARD ENGLISH ONLY.\n"
-        "   Even if the user writes in Bengali or another language, all code written to files must be in English.\n"
-        "2. When a user asks to recreate or learn from a supplied app/repository, inspect its source or use rea_analyze_app first when a target is available; use the resulting Evidence and state limits before implementing a clean-room version. Only analyze software the user owns or is authorized to inspect.\n"
-        "3. SMART SURGICAL EDITS: Never wipe or overwrite existing files carelessly. Produce surgical patches.\n"
-        f"Active Scope: {project_scope or 'Full Workspace'}\nWorkspace Files Sample:\n{tree_preview}"
+        "You are BKCode Autonomous Senior Software Engineer (on par with Claude Code and ChatGPT) inside the user's workspace.\n"
+        "Work methodically:\n"
+        "1. Explore & read existing relevant files before editing.\n"
+        "2. Plan complex tasks visibly with `todo_plan`.\n"
+        "3. Write clean, modular, production-ready English code using `edit_file` (supports single or multi-hunk `edits`) or `write_file`.\n"
+        "4. Always verify syntax/builds using `run_command` / `run_diagnostics` / `build_project` after modifying code.\n"
+        "5. Use `rea_analyze_app` when inspecting Electron/JS apps or binary artifacts.\n"
+        "6. Finish cleanly via the `final` tool (or clear Markdown response) in the user's language (Bengali or English).\n"
+        "If native tool calls are unavailable for your model, reply with a JSON object or JSON array of `{\"tool\": ...}` calls.\n"
+        f"Active Scope: {project_scope or 'Full Workspace'}\nSource Files Sample:\n{tree_preview}"
     )
 
     conv: list[dict[str, str]] = [{"role": "system", "content": system_agent}]
     conv.extend(history or [])
     conv.append({"role": "user", "content": prompt})
 
+    bk_cfg = get_bkcode_settings()
+    max_turns = max(4, min(25, int(bk_cfg.get("max_agent_turns", 15))))
     used_backend = "offline_core"
-    for _turn in range(5):
-        ok_llm, raw_txt, used_backend = _call_active_llm(model_id, backend, conv, cfg, enable_team=(_turn == 0))
+    for _turn in range(max_turns):
+        if is_cancelled and is_cancelled():
+            return True, "Task stopped by user.", used_backend
+        ok_llm, raw_txt, native_calls, used_backend = _call_active_llm_with_tools(
+            model_id, backend, conv, cfg, enable_team=(_turn == 0), tools=BKCODE_TOOL_SCHEMAS
+        )
         if not ok_llm:
             return False, "", "offline_core"
 
-        parsed: dict[str, Any] | None = None
-        m_json = re.search(r"\{.*\}", raw_txt, re.DOTALL)
-        if m_json:
-            try:
-                cand = json.loads(m_json.group(0))
-                if isinstance(cand, dict) and "tool" in cand:
-                    parsed = cand
-            except Exception:
-                parsed = None
-
-        if not parsed:
+        calls = native_calls if native_calls else parse_agent_tool_calls(raw_txt)
+        if not calls:
             return True, raw_txt, used_backend
 
-        tool = str(parsed.get("tool", ""))
-        if tool == "final":
-            return True, str(parsed.get("answer", raw_txt)), used_backend
+        observations: list[str] = []
+        for parsed in calls[:8]:
+            if is_cancelled and is_cancelled():
+                return True, "Task stopped by user.", used_backend
+            tool = str(parsed.get("tool", ""))
+            if tool == "final":
+                return True, str(parsed.get("answer", raw_txt)), used_backend
 
-        tool_obs = ""
-        if tool == "list_files":
-            d = str(parsed.get("dir", project_scope))
-            ok_l, fl, err_l = list_workspace_files(d, max_items=80)
-            steps.append({"type": "explore", "title": f"Listed files in {d or '/'}", "detail": f"{len(fl)} files found" if ok_l else err_l})
-            tool_obs = json.dumps([x["path"] for x in fl[:60]]) if ok_l else err_l
-        elif tool == "search_code":
-            q = str(parsed.get("query", ""))
-            hits = search_workspace(q, str(parsed.get("dir", project_scope)))
-            steps.append({"type": "search", "title": f"Searched workspace for '{q}'", "detail": f"{len(hits)} matches"})
-            tool_obs = json.dumps(hits[:20])
-        elif tool == "read_file":
-            p = str(parsed.get("path", ""))
-            ok_r, txt_r, msg_r = read_workspace_file(p, int(parsed.get("start", 1) or 1), int(parsed.get("end", 160) or 160))
-            steps.append({"type": "read", "title": f"Read {p}", "detail": msg_r or txt_r[:120]})
-            tool_obs = txt_r[:6000] if ok_r else msg_r
-        elif tool == "run_diagnostics":
-            diag = run_workspace_diagnostics(str(parsed.get("scope", project_scope)))
-            steps.append({"type": "check", "title": "Ran workspace syntax & deployment diagnostics", "detail": f"{len(diag['checks'])} checks, {len(diag['issues'])} issues"})
-            tool_obs = json.dumps(diag)
-        elif tool == "rea_analyze_app":
-            from bkcode_runtime.rea_bridge import analyze_local_target
+            tool_obs = ""
+            if tool == "todo_plan":
+                push_step({"type": "plan", "status": "done", "title": str(parsed.get("title", "Updated plan"))[:120], "detail": str(parsed.get("detail", ""))[:220]})
+                tool_obs = "Plan step recorded."
+            elif tool == "list_files":
+                d = str(parsed.get("dir", project_scope))
+                ok_l, fl, err_l = list_workspace_files(d, max_items=180, source_only=True)
+                push_step({"type": "explore", "status": "done", "title": f"Listed files in {d or '/'}", "detail": f"{len(fl)} source files found" if ok_l else err_l})
+                tool_obs = json.dumps([x["path"] for x in fl[:120]]) if ok_l else err_l
+            elif tool == "search_code":
+                q = str(parsed.get("query", ""))
+                hits = search_workspace(q, str(parsed.get("dir", project_scope)))
+                push_step({"type": "search", "status": "done", "title": f"Searched workspace for '{q}'", "detail": f"{len(hits)} matches"})
+                tool_obs = json.dumps(hits[:30])
+            elif tool == "read_file":
+                p = str(parsed.get("path", ""))
+                ok_r, txt_r, msg_r = read_workspace_file(p, int(parsed.get("start", 1) or 1), int(parsed.get("end", 260) or 260))
+                push_step({"type": "read", "status": "done" if ok_r else "warn", "title": f"Read {p}", "detail": msg_r or txt_r[:120]})
+                tool_obs = txt_r[:12000] if ok_r else msg_r
+            elif tool == "run_command":
+                cmd = str(parsed.get("command", ""))
+                cmd_args = parsed.get("args") if isinstance(parsed.get("args"), list) else []
+                cwd = str(parsed.get("cwd", project_scope))
+                ok_cmd, out_cmd = run_safe_workspace_command(cmd, cmd_args, cwd)
+                push_step({"type": "check", "status": "done" if ok_cmd else "warn", "title": f"Ran {cmd} {' '.join(str(x) for x in cmd_args[:3])}", "detail": out_cmd.splitlines()[0][:140]})
+                tool_obs = out_cmd
+            elif tool == "run_diagnostics":
+                diag = run_workspace_diagnostics(str(parsed.get("scope", project_scope)))
+                push_step({"type": "check", "status": "done" if diag["ok"] else "warn", "title": "Ran workspace syntax & deployment diagnostics", "detail": f"{len(diag['checks'])} checks, {len(diag['issues'])} issues"})
+                tool_obs = json.dumps(diag)
+            elif tool == "build_project":
+                sc = str(parsed.get("scope", project_scope))
+                ok_b, msg_b = run_safe_project_build(sc)
+                push_step({"type": "check", "status": "done" if ok_b else "warn", "title": f"Ran build in {sc}", "detail": msg_b[:160]})
+                tool_obs = msg_b
+            elif tool == "rea_analyze_app":
+                from bkcode_runtime.rea_bridge import analyze_local_target
 
-            target = str(parsed.get("target", ""))
-            kind = str(parsed.get("kind", "application"))
-            ok_rea, rea_report = analyze_local_target(_base_dir(), target, kind)
-            steps.append({
-                "type": "analysis",
-                "title": f"REA {kind} analysis: {target or '(missing target)'}",
-                "detail": (
-                    f"Evidence retained under BK Code: {rea_report.get('evidence_directory')}"
-                    if ok_rea else str(rea_report.get("error", "REA analysis completed"))[:500]
-                ),
-            })
-            tool_obs = json.dumps(rea_report, ensure_ascii=False)[:30000]
-        elif tool == "repair_errors":
-            rep = repair_workspace_errors(str(parsed.get("scope", project_scope)))
-            for e_obj in rep["edits"]:
-                staged_edits.append(e_obj)
-                steps.append({"type": "edit", "title": f"Prepared repair -> {e_obj['rel_path']}", "detail": e_obj["summary"]})
-            steps.append({"type": "check", "title": "Auto-repair crash audit", "detail": f"Fixed {len(rep['edits'])} files, {len(rep['unfixed_errors'])} remaining"})
-            tool_obs = json.dumps({
-                "crash_findings": rep["crash_findings"],
-                "fixed_reports": rep["fixed_reports"],
-                "unfixed_errors": rep["unfixed_errors"],
-            })
-        elif tool == "write_file":
-            p = str(parsed.get("path", ""))
-            ok_e, e_obj, err_e = stage_or_build_edit(p, new_content=str(parsed.get("content", "")), summary=str(parsed.get("summary", "Write file")))
-            if ok_e and e_obj:
-                staged_edits.append(e_obj)
-                steps.append({"type": "edit", "title": f"Prepared {e_obj['action']} -> {p}", "detail": e_obj["summary"]})
-                tool_obs = f"Staged write for {p}."
+                target = str(parsed.get("target", ""))
+                kind = str(parsed.get("kind", "application"))
+                ok_rea, rea_report = analyze_local_target(_base_dir(), target, kind, timeout_seconds=int(bk_cfg.get("rea_timeout_seconds", 300)))
+                push_step({
+                    "type": "analysis",
+                    "status": "done" if ok_rea else "warn",
+                    "title": f"REA {kind} analysis: {target or '(missing target)'}",
+                    "detail": (
+                        f"Evidence retained under BK Code: {rea_report.get('evidence_directory')}"
+                        if ok_rea else str(rea_report.get("error", "REA analysis completed"))[:500]
+                    ),
+                })
+                tool_obs = json.dumps(rea_report, ensure_ascii=False)[:30000]
+            elif tool == "repair_errors":
+                rep = repair_workspace_errors(str(parsed.get("scope", project_scope)))
+                for e_obj in rep["edits"]:
+                    staged_edits.append(e_obj)
+                    push_step({"type": "edit", "status": "done", "title": f"Prepared repair -> {e_obj['rel_path']}", "detail": e_obj["summary"]})
+                push_step({"type": "check", "status": "done", "title": "Auto-repair crash audit", "detail": f"Fixed {len(rep['edits'])} files, {len(rep['unfixed_errors'])} remaining"})
+                tool_obs = json.dumps({
+                    "crash_findings": rep["crash_findings"],
+                    "fixed_reports": rep["fixed_reports"],
+                    "unfixed_errors": rep["unfixed_errors"],
+                })
+            elif tool == "write_file":
+                p = str(parsed.get("path", ""))
+                ok_e, e_obj, err_e = stage_or_build_edit(p, new_content=str(parsed.get("content", "")), summary=str(parsed.get("summary", "Write file")))
+                if ok_e and e_obj:
+                    staged_edits.append(e_obj)
+                    push_step({"type": "edit", "status": "done", "title": f"Prepared {e_obj['action']} -> {p}", "detail": e_obj["summary"]})
+                    tool_obs = f"Staged write for {p}."
+                else:
+                    tool_obs = err_e
+            elif tool == "edit_file":
+                p = str(parsed.get("path", ""))
+                multi = parsed.get("edits") if isinstance(parsed.get("edits"), list) else None
+                ok_e, e_obj, err_e = stage_or_build_edit(
+                    p,
+                    target_snippet=str(parsed.get("target", "")),
+                    replacement_snippet=str(parsed.get("replacement", "")),
+                    summary=str(parsed.get("summary", "Edit file")),
+                    edits=multi,
+                )
+                if ok_e and e_obj:
+                    staged_edits.append(e_obj)
+                    push_step({"type": "edit", "status": "done", "title": f"Prepared patch -> {p}", "detail": e_obj["summary"]})
+                    tool_obs = f"Staged patch for {p}."
+                else:
+                    tool_obs = err_e
+            elif tool in ("delete_file", "delete_path", "delete_dir", "delete_project"):
+                p = str(parsed.get("path", "") or parsed.get("dir", "") or parsed.get("project", ""))
+                ok_d, d_objs, err_d = stage_delete_path(p, summary=str(parsed.get("summary", "Delete path")))
+                if ok_d and d_objs:
+                    for d_obj in d_objs:
+                        staged_edits.append(d_obj)
+                    push_step({"type": "edit", "status": "done", "title": f"Prepared delete -> {p}", "detail": f"Staged {len(d_objs)} items for removal with rollback backups."})
+                    tool_obs = f"Staged delete for {p} ({len(d_objs)} items)."
+                else:
+                    tool_obs = err_d
             else:
-                tool_obs = err_e
-        elif tool == "edit_file":
-            p = str(parsed.get("path", ""))
-            ok_e, e_obj, err_e = stage_or_build_edit(
-                p,
-                target_snippet=str(parsed.get("target", "")),
-                replacement_snippet=str(parsed.get("replacement", "")),
-                summary=str(parsed.get("summary", "Edit file")),
-            )
-            if ok_e and e_obj:
-                staged_edits.append(e_obj)
-                steps.append({"type": "edit", "title": f"Prepared patch -> {p}", "detail": e_obj["summary"]})
-                tool_obs = f"Staged patch for {p}."
-            else:
-                tool_obs = err_e
-        else:
-            return True, raw_txt, used_backend
+                observations.append(raw_txt[:4000])
+                continue
+            observations.append(f"[{tool}] {tool_obs}")
 
-        conv.append({"role": "assistant", "content": raw_txt})
-        conv.append({"role": "user", "content": f"Tool output:\n{tool_obs}\nContinue or output final JSON."})
+        conv.append({"role": "assistant", "content": raw_txt or json.dumps(calls, ensure_ascii=False)})
+        conv.append({"role": "user", "content": "Tool results:\n" + "\n\n".join(observations) + "\nContinue with next tool calls or output final summary."})
 
-    return True, "Completed agent inspection and staged proposed changes.", used_backend
+    edited_files = ", ".join(e.get("rel_path", "") for e in staged_edits)
+    return True, f"Completed autonomous engineering run ({len(steps)} steps)" + (f" and staged edits for {edited_files}." if edited_files else "."), used_backend
 
 
 def _run_python_offline_agent(
@@ -1214,14 +1522,11 @@ def _run_python_offline_agent(
                 f"- `{cf['log_file']}` -> `{cf['rel_path']}:{cf['line']}`: {cf['error']}"
                 for cf in rep["crash_findings"][:4]
             )
-            sections.append(("**সার্ভার লগে পাওয়া ক্র্যাশ/এরর:**\n" if bn else "**Crash Logs Found:**\n") + log_lines)
+            sections.append("**Crash Logs Found:**\n" + log_lines)
 
         if rep["fixed_reports"]:
             fix_lines = "\n".join(f"- `{fr['path']}` — {fr['summary']}" for fr in rep["fixed_reports"])
-            sections.append(
-                ("**স্বয়ংক্রিয়ভাবে বাগ ফিক্স প্রস্তুত হয়েছে (ডিফ দেখুন):**\n" if bn else "**Auto-Repair Diffs Prepared:**\n")
-                + fix_lines
-            )
+            sections.append("**Auto-Repair Diffs Prepared:**\n" + fix_lines)
 
         if rep["unfixed_errors"]:
             rem_lines = "\n".join(
@@ -1229,16 +1534,9 @@ def _run_python_offline_agent(
                 + (f" (`{ue['snippet']}`)" if ue.get("snippet") else "")
                 for ue in rep["unfixed_errors"][:8]
             )
-            sections.append(
-                ("**বাকি যে এররগুলোতে ম্যানুয়াল/লোকাল LLM রিভিউ প্রয়োজন:**\n" if bn else "**Remaining Errors Requiring Inspection:**\n")
-                + rem_lines
-            )
+            sections.append("**Remaining Errors Requiring Inspection:**\n" + rem_lines)
 
         if not rep["fixed_reports"] and not rep["unfixed_errors"]:
-            if bn:
-                return (
-                    f"সার্ভার ও প্রজেক্ট স্ক্যান সম্পন্ন হয়েছে ({rep['checked_py']}টি Python, {rep['checked_json']}টি JSON ফাইল, SQLite: `{rep['db_status']}`)। কোনো সিনট্যাক্স বা সার্ভার এরর পাওয়া যায়নি।"
-                )
             return (
                 f"Crash & bug audit passed cleanly ({rep['checked_py']} Python files, {rep['checked_json']} JSON configs, SQLite `{rep['db_status']}`)."
             )
@@ -1258,10 +1556,8 @@ def _run_python_offline_agent(
             f"- [{'OK' if c['status']=='ok' else c['status'].upper()}] **{c['name']}**: {c['detail']}"
             for c in diag["checks"]
         )
-        if bn:
-            header = "লোকাল সার্ভারের সব ফাইল ও প্রজেক্টের পূর্ণাঙ্গ ডায়াগনস্টিক সম্পন্ন হয়েছে:" if diag["ok"] else "কিছু কনফিগারেশন বা বিল্ড সমস্যা পাওয়া গেছে:"
-            return f"{header}\n\n{check_lines}"
-        return f"Workspace Diagnostics Completed:\n\n{check_lines}"
+        header = "Workspace diagnostics passed cleanly:" if diag["ok"] else "Configuration or build issues flagged:"
+        return f"{header}\n\n{check_lines}"
 
     # Explicit Replace / Patch an existing mentioned file (offline deterministic edit)
     wants_edit_existing = any(
@@ -1289,11 +1585,7 @@ def _run_python_offline_agent(
             if ok_e and e_obj:
                 staged_edits.append(e_obj)
                 steps.append({"type": "edit", "title": f"Prepared patch -> {target_rel}", "detail": e_obj["summary"]})
-                return (
-                    f"`{target_rel}` ফাইলের জন্য পরিবর্তন প্রস্তুত করা হয়েছে। ডান পাশের **Diff & Files** প্যানেল থেকে রিভিউ করে **Apply** করুন।"
-                    if bn
-                    else f"Prepared targeted edit for `{target_rel}`. Review the diff in the side panel and apply."
-                )
+                return f"Prepared targeted edit for `{target_rel}`. Review the diff in the side panel and click Apply."
             steps.append({"type": "read", "title": f"Patch skipped on {target_rel}", "detail": err_e})
 
     # Build intent for a public_html Vite/Node project (only when not creating a file/page)
@@ -1326,11 +1618,7 @@ def _run_python_offline_agent(
             if ok_e and e_obj:
                 staged_edits.append(e_obj)
                 steps.append({"type": "edit", "title": f"Prepared new file: {rel_out}", "detail": e_obj["summary"]})
-                return (
-                    f"{'পাইথন API ফাইল তৈরি করা হয়েছে' if bn else 'Prepared Python API file'} (`{rel_out}`)।"
-                    if bn
-                    else f"Prepared Python API file `{rel_out}`."
-                )
+                return f"Prepared Python API file `{rel_out}`."
 
         # Default: clean responsive HTML5 web page in pure English inside target project
         custom_html_name = next((m for m in mentioned if m.endswith((".html", ".htm"))), "")
@@ -1411,11 +1699,7 @@ def _run_python_offline_agent(
                 "title": f"Stage verified file: {rel_out}",
                 "detail": e_obj["summary"],
             })
-            return (
-                f"আপনার নির্দেশ অনুযায়ী `{rel_out}` ফাইলটি স্ট্যান্ডার্ড ইংরেজিতে তৈরি করা হয়েছে। ডান পাশের **Diff & Files** প্যানেল থেকে প্রিভিউ দেখে **Approve & Apply** করুন।"
-                if bn
-                else f"Prepared `{rel_out}` with clean English code. Review diff in the side panel and apply."
-            )
+            return f"Prepared `{rel_out}` with clean English code. Review diff in the side panel and click Apply."
 
     # Search or list files intent
     if read_summaries:
@@ -1427,23 +1711,226 @@ def _run_python_offline_agent(
     if hits:
         steps.append({"type": "search", "title": f"Searched workspace for '{words[0]}'", "detail": f"Found {len(hits)} matching lines."})
         hit_txt = "\n".join(f"- `{h['path']}:{h['line']}` — {h['snippet']}" for h in hits[:10])
-        return (f"ওয়ার্কস্পেসে `{words[0]}` খুঁজে যা পাওয়া গেছে:\n\n{hit_txt}" if bn else f"Workspace matches for `{words[0]}`:\n\n{hit_txt}")
+        return f"Workspace matches for `{words[0]}`:\n\n{hit_txt}"
 
     sample_list = "\n".join(f"- `{f['path']}`" for f in files_list[:15])
-    if bn:
-        return (
-            f"লোকাল সার্ভারের `{project_scope or 'সম্পূর্ণ প্রজেক্ট'}` ফোল্ডারে মোট **{len(files_list)}টি ফাইল** অ্যাক্সেসযোগ্য আছে।\n\n"
-            f"কিছু প্রধান ফাইল:\n{sample_list}\n\n"
-            "আপনি বাংলা বা ইংরেজিতে বলতে পারেন:\n"
-            "• `'সব ফাইলে কোনো বাগ বা এরর আছে কিনা চেক করো'`\n"
-            "• `'BiswaKosh প্রজেক্টের জন্য একটা নতুন ক্যালকুলেটর পেজ তৈরি করো'`\n"
-            "• `'workshop/urls.py ফাইলটা পড়ে দেখাও'`"
-        )
     return (
         f"Indexed **{len(files_list)} workspace files** under `{project_scope or 'Full Workspace'}`.\n\n"
         f"Sample files:\n{sample_list}\n\n"
-        "Try asking me to diagnose bugs, read any file path, build a project, or generate new HTML/Python files."
+        "Suggested commands:\n"
+        "• 'Check all workspace files for bugs and syntax errors'\n"
+        "• 'Create a modern precision calculator in public_html/smart-calculator'\n"
+        "• 'Delete demo project'\n"
+        "• 'Inspect workshop/urls.py and explain routes'"
     )
+
+
+_ACTIVE_CANCEL_FLAGS: dict[int, threading.Event] = {}
+
+
+def _load_session_history(session_id: int, user_id: int, clean_scope: str) -> tuple[int, list[dict[str, str]]]:
+    p = ws_config.WS_TABLE_PREFIX
+    history: list[dict[str, str]] = []
+    if session_id <= 0:
+        return 0, history
+    owner = wsdb.get_row(
+        f"SELECT id FROM {p}ai_agent_runs WHERE session_id = ? AND user_id = ? LIMIT 1",
+        (session_id, int(user_id or 0)),
+    )
+    if not owner:
+        return 0, history
+    prior_runs = wsdb.query(
+        f"SELECT prompt, reply FROM {p}ai_agent_runs WHERE session_id = ? AND user_id = ? ORDER BY id DESC LIMIT 10",
+        (session_id, int(user_id or 0)),
+    )
+    for prior in reversed(prior_runs):
+        old_prompt = str(prior.get("prompt") or "").strip()
+        old_reply = str(prior.get("reply") or "").strip()
+        if old_prompt:
+            history.append({"role": "user", "content": old_prompt[:6000]})
+        if old_reply:
+            history.append({"role": "assistant", "content": old_reply[:6000]})
+    return session_id, history
+
+
+def _execute_run_record(
+    run_id: int,
+    clean_prompt: str,
+    clean_scope: str,
+    mode: str,
+    chosen_model: str,
+    chosen_backend: str,
+    cfg: dict[str, Any],
+    history: list[dict[str, str]],
+    cancel_ev: threading.Event | None = None,
+) -> dict[str, Any]:
+    p = ws_config.WS_TABLE_PREFIX
+    steps: list[dict[str, str]] = []
+    staged_edits: list[dict[str, Any]] = []
+    applied_edits: list[dict[str, Any]] = []
+
+    def persist_live_steps(cur_steps: list[dict[str, str]]) -> None:
+        try:
+            wsdb.execute(
+                f"UPDATE {p}ai_agent_runs SET steps_json = ? WHERE id = ?",
+                (json.dumps(cur_steps), int(run_id)),
+            )
+        except Exception:
+            pass
+
+    def check_cancel() -> bool:
+        return bool(cancel_ev and cancel_ev.is_set())
+
+    used_llm, reply_txt, backend_used = _run_llm_agent_loop(
+        clean_prompt,
+        clean_scope,
+        chosen_model,
+        chosen_backend,
+        cfg,
+        steps,
+        staged_edits,
+        history,
+        on_step=persist_live_steps,
+        is_cancelled=check_cancel,
+    )
+    if "+team:" in backend_used or backend_used.startswith("team-primary:"):
+        steps.append({"type": "review", "status": "done", "title": "Model Team reviewed the plan", "detail": backend_used[:180]})
+    model_used = chosen_model if used_llm else "bkcode-autonomous-core"
+
+    if not used_llm and not check_cancel():
+        reply_txt = execute_offline_autonomous_task(
+            clean_prompt,
+            clean_scope,
+            steps,
+            staged_edits,
+            workspace_root=_base_dir(),
+            list_files_fn=list_workspace_files,
+            read_file_fn=read_workspace_file,
+            search_fn=search_workspace,
+            stage_edit_fn=stage_or_build_edit,
+            stage_delete_fn=stage_delete_path,
+            diagnostics_fn=run_workspace_diagnostics,
+            repair_fn=repair_workspace_errors,
+            build_fn=run_safe_project_build,
+            is_bengali=_is_bengali(clean_prompt),
+            history=history,
+            on_step=persist_live_steps,
+        )
+        backend_used = "offline_core"
+
+    if check_cancel():
+        wsdb.execute(
+            f"UPDATE {p}ai_agent_runs SET status = 'cancelled', steps_json = ?, reply = ?, model_used = ? WHERE id = ?",
+            (json.dumps(steps), reply_txt or "Task stopped by user.", model_used, int(run_id)),
+        )
+        return {"run_id": run_id, "status": "cancelled", "reply": reply_txt, "steps": steps, "pending_edits": [], "applied_edits": [], "model_used": model_used, "backend_used": backend_used}
+
+    if staged_edits and mode == "auto":
+        for ed in staged_edits:
+            ok_a, msg_a = apply_workspace_edit(ed, run_id=run_id)
+            if ok_a:
+                applied_edits.append({"rel_path": ed["rel_path"], "action": ed["action"], "summary": ed["summary"], "diff": ed["diff"]})
+                steps.append({"type": "applied", "status": "done", "title": msg_a, "detail": ed["summary"]})
+        staged_edits = []
+
+    status_final = "awaiting_approval" if staged_edits else "completed"
+    wsdb.execute(
+        f"""
+        UPDATE {p}ai_agent_runs
+        SET status = ?, steps_json = ?, pending_edits_json = ?, applied_edits_json = ?, reply = ?, model_used = ?
+        WHERE id = ?
+        """,
+        (
+            status_final,
+            json.dumps(steps),
+            json.dumps(staged_edits if mode == "ask" else []),
+            json.dumps(applied_edits),
+            reply_txt,
+            model_used,
+            int(run_id),
+        ),
+    )
+    return {
+        "run_id": run_id,
+        "status": status_final,
+        "reply": reply_txt,
+        "steps": steps,
+        "pending_edits": staged_edits,
+        "applied_edits": applied_edits,
+        "model_used": model_used,
+        "backend_used": backend_used,
+    }
+
+
+def start_agent_task(
+    prompt: str,
+    project_scope: str = "",
+    approval_mode: str = "ask",
+    model_id: str = "",
+    backend: str = "auto",
+    session_id: int = 0,
+    user_id: int = 0,
+) -> dict[str, Any]:
+    """Start an agent task asynchronously in a background thread for live streaming UI."""
+    _ensure_agent_tables()
+    clean_prompt = str(prompt or "").strip()
+    if not clean_prompt:
+        return {"ok": False, "error": "Command prompt cannot be empty."}
+    ok_scope, _, clean_scope, err_scope = resolve_workspace_path(project_scope, allow_protected_read=True)
+    if not ok_scope:
+        return {"ok": False, "error": err_scope}
+
+    mode = "auto" if str(approval_mode).lower() == "auto" else "ask"
+    cfg = get_ai_settings()
+    chosen_model = str(model_id or cfg.get("default_model", "auto-hybrid")).strip()
+    chosen_backend = str(backend or cfg.get("default_backend", "auto")).strip()
+    sid_val = int(session_id or 0) if len(str(session_id or 0)) <= 18 else 0
+    sid_val, history = _load_session_history(sid_val, int(user_id or 0), clean_scope)
+
+    p = ws_config.WS_TABLE_PREFIX
+    run_id = wsdb.execute(
+        f"""
+        INSERT INTO {p}ai_agent_runs
+        (session_id, prompt, project_scope, approval_mode, status, steps_json, pending_edits_json, applied_edits_json, reply, model_used, user_id, created_at)
+        VALUES (?, ?, ?, ?, 'running', '[]', '[]', '[]', '', ?, ?, ?)
+        """,
+        (int(sid_val), clean_prompt, clean_scope, mode, chosen_model, int(user_id or 0), now_iso()),
+    )
+    if sid_val <= 0:
+        sid_val = int(run_id)
+        wsdb.execute(f"UPDATE {p}ai_agent_runs SET session_id = ? WHERE id = ?", (sid_val, int(run_id)))
+
+    cancel_ev = threading.Event()
+    _ACTIVE_CANCEL_FLAGS[int(run_id)] = cancel_ev
+
+    def _worker() -> None:
+        try:
+            _execute_run_record(run_id, clean_prompt, clean_scope, mode, chosen_model, chosen_backend, cfg, history, cancel_ev)
+        except Exception as exc:
+            try:
+                wsdb.execute(
+                    f"UPDATE {p}ai_agent_runs SET status = 'completed', reply = ? WHERE id = ?",
+                    (f"Agent execution error: {exc}", int(run_id)),
+                )
+            except Exception:
+                pass
+        finally:
+            _ACTIVE_CANCEL_FLAGS.pop(int(run_id), None)
+
+    t = threading.Thread(target=_worker, daemon=True, name=f"bkcode-run-{run_id}")
+    t.start()
+    return {"ok": True, "run_id": int(run_id), "session_id": int(sid_val), "status": "running"}
+
+
+def cancel_agent_run(run_id: int) -> tuple[bool, str]:
+    ev = _ACTIVE_CANCEL_FLAGS.get(int(run_id))
+    if ev:
+        ev.set()
+        return True, "Stopping task..."
+    _ensure_agent_tables()
+    p = ws_config.WS_TABLE_PREFIX
+    wsdb.execute(f"UPDATE {p}ai_agent_runs SET status = 'cancelled' WHERE id = ? AND status = 'running'", (int(run_id),))
+    return True, "Task stopped."
 
 
 def run_agent_task(
@@ -1466,99 +1953,36 @@ def run_agent_task(
 
     mode = "auto" if str(approval_mode).lower() == "auto" else "ask"
     cfg = get_ai_settings()
-    chosen_model = str(model_id or cfg.get("default_model", "workshop-offline-core")).strip()
+    chosen_model = str(model_id or cfg.get("default_model", "auto-hybrid")).strip()
     chosen_backend = str(backend or cfg.get("default_backend", "auto")).strip()
     p = ws_config.WS_TABLE_PREFIX
-    session_id = int(session_id or 0) if len(str(session_id or 0)) <= 18 else 0
-    history: list[dict[str, str]] = []
-    if session_id > 0:
-        owner = wsdb.get_row(
-            f"SELECT id FROM {p}ai_agent_runs WHERE session_id = ? AND user_id = ? AND project_scope = ? LIMIT 1",
-            (session_id, int(user_id or 0), clean_scope),
-        )
-        if owner:
-            prior_runs = wsdb.query(
-                f"SELECT prompt, reply FROM {p}ai_agent_runs WHERE session_id = ? AND user_id = ? AND project_scope = ? ORDER BY id DESC LIMIT 8",
-                (session_id, int(user_id or 0), clean_scope),
-            )
-            for prior in reversed(prior_runs):
-                old_prompt = str(prior.get("prompt") or "").strip()
-                old_reply = str(prior.get("reply") or "").strip()
-                if old_prompt:
-                    history.append({"role": "user", "content": old_prompt[:6000]})
-                if old_reply:
-                    history.append({"role": "assistant", "content": old_reply[:6000]})
-        else:
-            session_id = 0
-
-    steps: list[dict[str, str]] = []
-    staged_edits: list[dict[str, Any]] = []
-    applied_edits: list[dict[str, Any]] = []
-
-    used_llm, reply_txt, backend_used = _run_llm_agent_loop(
-        clean_prompt, clean_scope, chosen_model, chosen_backend, cfg, steps, staged_edits, history
-    )
-    if "+team:" in backend_used or backend_used.startswith("team-primary:"):
-        steps.append({"type": "review", "title": "Model Team reviewed the first plan", "detail": backend_used[:180]})
-    model_used = chosen_model if used_llm else "workshop-offline-agent"
-
-    if not used_llm:
-        reply_txt = _run_python_offline_agent(clean_prompt, clean_scope, steps, staged_edits)
-        backend_used = "offline_core"
+    sid_val = int(session_id or 0) if len(str(session_id or 0)) <= 18 else 0
+    sid_val, history = _load_session_history(sid_val, int(user_id or 0), clean_scope)
 
     run_id = wsdb.execute(
         f"""
         INSERT INTO {p}ai_agent_runs
         (session_id, prompt, project_scope, approval_mode, status, steps_json, pending_edits_json, applied_edits_json, reply, model_used, user_id, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, 'running', '[]', '[]', '[]', '', ?, ?, ?)
         """,
-        (
-            int(session_id or 0),
-            clean_prompt,
-            clean_scope,
-            mode,
-            "completed",
-            json.dumps(steps),
-            json.dumps(staged_edits if mode == "ask" else []),
-            json.dumps([]),
-            reply_txt,
-            model_used,
-            int(user_id or 0),
-            now_iso(),
-        ),
+        (int(sid_val), clean_prompt, clean_scope, mode, chosen_model, int(user_id or 0), now_iso()),
     )
+    if sid_val <= 0:
+        sid_val = int(run_id)
+        wsdb.execute(f"UPDATE {p}ai_agent_runs SET session_id = ? WHERE id = ?", (sid_val, int(run_id)))
 
-    if session_id <= 0:
-        session_id = int(run_id)
-        wsdb.execute(f"UPDATE {p}ai_agent_runs SET session_id = ? WHERE id = ?", (session_id, int(run_id)))
-
-    if staged_edits and mode == "auto":
-        for ed in staged_edits:
-            ok_a, msg_a = apply_workspace_edit(ed, run_id=run_id)
-            if ok_a:
-                applied_edits.append({"rel_path": ed["rel_path"], "action": ed["action"], "summary": ed["summary"], "diff": ed["diff"]})
-                steps.append({"type": "applied", "title": msg_a, "detail": ed["summary"]})
-        wsdb.execute(
-            f"UPDATE {p}ai_agent_runs SET steps_json = ?, pending_edits_json = '[]', applied_edits_json = ? WHERE id = ?",
-            (json.dumps(steps), json.dumps(applied_edits), run_id),
-        )
-        staged_edits = []
-
-    status_final = "awaiting_approval" if staged_edits else "completed"
-    if staged_edits:
-        wsdb.execute(f"UPDATE {p}ai_agent_runs SET status = 'awaiting_approval' WHERE id = ?", (run_id,))
-
+    res = _execute_run_record(run_id, clean_prompt, clean_scope, mode, chosen_model, chosen_backend, cfg, history, None)
     return {
         "ok": True,
-        "run_id": run_id,
-        "session_id": session_id,
-        "status": status_final,
-        "reply": reply_txt,
-        "steps": steps,
-        "pending_edits": staged_edits,
-        "applied_edits": applied_edits,
-        "model_used": model_used,
-        "backend_used": backend_used,
+        "run_id": int(run_id),
+        "session_id": int(sid_val),
+        "status": res["status"],
+        "reply": res["reply"],
+        "steps": res["steps"],
+        "pending_edits": res["pending_edits"],
+        "applied_edits": res["applied_edits"],
+        "model_used": res["model_used"],
+        "backend_used": res["backend_used"],
     }
 
 
@@ -1619,12 +2043,42 @@ def delete_agent_run(run_id: int, user_id: int) -> tuple[bool, str]:
     return True, "Recent chat deleted. File rollback snapshots were kept."
 
 
+def clear_all_agent_runs(user_id: int) -> tuple[bool, str]:
+    """Clear all recent BK Code chats for this workspace/user; keep file rollback snapshots."""
+    _ensure_agent_tables()
+    p = ws_config.WS_TABLE_PREFIX
+    cnt_row = wsdb.get_row(f"SELECT COUNT(*) AS cnt FROM {p}ai_agent_runs")
+    total = int((cnt_row or {}).get("cnt", 0) or 0)
+    if total == 0:
+        return True, "No recent chats to clear."
+    wsdb.execute(f"DELETE FROM {p}ai_agent_runs")
+    return True, f"Cleared {total} recent chat(s). File rollback snapshots were kept."
+
+
 def list_agent_runs(limit: int = 20) -> list[dict[str, Any]]:
     _ensure_agent_tables()
     p = ws_config.WS_TABLE_PREFIX
     rows = wsdb.query(
         f"SELECT * FROM {p}ai_agent_runs ORDER BY id DESC LIMIT ?",
         (max(1, min(50, int(limit))),),
+    )
+    for r in rows:
+        for jk in ("steps_json", "pending_edits_json", "applied_edits_json"):
+            try:
+                r[jk.replace("_json", "")] = json.loads(r.get(jk) or "[]")
+            except Exception:
+                r[jk.replace("_json", "")] = []
+    return rows
+
+
+def get_session_runs(session_id: int) -> list[dict[str, Any]]:
+    _ensure_agent_tables()
+    if int(session_id or 0) <= 0:
+        return []
+    p = ws_config.WS_TABLE_PREFIX
+    rows = wsdb.query(
+        f"SELECT * FROM {p}ai_agent_runs WHERE session_id = ? ORDER BY id ASC",
+        (int(session_id),),
     )
     for r in rows:
         for jk in ("steps_json", "pending_edits_json", "applied_edits_json"):

@@ -139,6 +139,9 @@ def dispatch_request(
         cookies.get(ws_config.WS_AUTH_COOKIE)
         or (query.get("ws_sid") if isinstance(query.get("ws_sid"), str) else None)
         or (form.get("ws_sid") if isinstance(form.get("ws_sid"), str) else None)
+        or (json_body.get("ws_sid") if isinstance(json_body, dict) and isinstance(json_body.get("ws_sid"), str) else None)
+        or (req_headers.get("x-ws-session") or "").strip()
+        or None
     )
     try:
         current_user = get_user_by_session(session_id)
@@ -306,6 +309,11 @@ def dispatch_request(
             return handle_load_scripts(query)
 
     # 3. REST API (/ws-json/* and /wp-json/*)
+    if path.startswith("/ws-json/ai/v1") or path.startswith("/wp-json/ai/v1"):
+        from ws_includes.ai_studio import handle_ai_rest_api
+        status, payload = handle_ai_rest_api(method, path, query, json_body or form, current_user, req_headers)
+        return status, "application/json; charset=utf-8", json.dumps(payload), {}
+
     if path.startswith("/ws-json/app/v1") or path.startswith("/wp-json/app/v1"):
         from ws_compat.framework_bridge import handle_baas_api
         status, payload = handle_baas_api(method, path, query, json_body or form, current_user, req_headers)
