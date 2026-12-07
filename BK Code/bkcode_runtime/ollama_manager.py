@@ -19,7 +19,6 @@ MODEL_DIR = BKCODE_DIR / ".models" / "ollama"
 STATE_DIR = BKCODE_DIR / ".state" / "ollama"
 DEFAULT_HOST = "127.0.0.1:11435"
 DEFAULT_URL = f"http://{DEFAULT_HOST}"
-FALLBACK_URL = "http://127.0.0.1:11434"
 MODEL_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,95}(?::[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$")
 
 
@@ -51,10 +50,10 @@ def ollama_env() -> dict[str, str]:
     return env
 
 
-def _request_json(path: str, method: str = "GET", payload: dict[str, Any] | None = None, timeout: float = 2.0, base_url: str = DEFAULT_URL) -> tuple[bool, Any]:
+def _request_json(path: str, method: str = "GET", payload: dict[str, Any] | None = None, timeout: float = 2.0) -> tuple[bool, Any]:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(
-        base_url.rstrip("/") + path,
+        DEFAULT_URL + path,
         data=data,
         headers={"Accept": "application/json", "Content-Type": "application/json"},
         method=method,
@@ -64,14 +63,6 @@ def _request_json(path: str, method: str = "GET", payload: dict[str, Any] | None
             return True, json.loads(resp.read().decode("utf-8", errors="replace"))
     except (OSError, ValueError, urllib.error.URLError, urllib.error.HTTPError) as exc:
         return False, str(exc)
-
-
-def active_ollama_url() -> str:
-    for cand in (DEFAULT_URL, FALLBACK_URL):
-        ok, _ = _request_json("/api/tags", timeout=0.5, base_url=cand)
-        if ok:
-            return cand
-    return DEFAULT_URL
 
 
 def start_runtime(wait_seconds: float = 12.0) -> tuple[bool, str]:

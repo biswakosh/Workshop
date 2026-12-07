@@ -138,7 +138,7 @@ def handle_login(
                     "Set-Cookie": f"{ws_config.WS_AUTH_COOKIE}={sid}; {eff_flags}",
                 },
             )
-        return 401, "text/html; charset=utf-8", render_login_page(site_title, error="Invalid username or password.", redirect_to=redirect_to, allow_remember=allow_remember), {}
+        return 401, "text/html; charset=utf-8", render_login_page(site_title, error="Invalid username or password.", allow_remember=allow_remember), {}
 
     msg = ""
     if query.get("loggedout") == "true":

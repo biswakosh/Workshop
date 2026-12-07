@@ -6,6 +6,7 @@ Used to set up and fix common variables and include the Workshop procedural
 and class library (`ws_includes`, `ws_compat`).
 """
 
+import os
 from pathlib import Path
 import ws_config
 
@@ -24,7 +25,7 @@ def bootstrap_workshop(force: bool = False) -> None:
     if _bootstrapped and not force:
         return
 
-    from ws_includes.db import init_schema, get_option
+    from ws_includes.db import init_schema, get_option, is_site_installed
     from ws_includes.seed import seed_initial_data
     from ws_includes.hooks import do_action
     from ws_compat.plugin_engine import load_active_plugins
@@ -38,11 +39,14 @@ def bootstrap_workshop(force: bool = False) -> None:
     # Initialize relational database tables if DB is already configured
     try:
         init_schema()
+        if not is_site_installed():
+            seed_initial_data(
+                admin_login="admin",
+                admin_password=os.environ.get("WS_INITIAL_ADMIN_PASSWORD", "Workshop@2026!"),
+                admin_email="admin@workshop-cms.org",
+            )
     except Exception:
         pass
-    # Note: seed_initial_data() is intentionally executed during the installation wizard
-    # (/ws-admin/install) so that fresh cPanel public_html uploads remain uninstalled
-    # until the user chooses their database and sets up their admin account.
 
     # Load active Workshop Python & WordPress PHP plugins
     load_active_plugins()

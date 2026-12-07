@@ -12,7 +12,6 @@ major open-source AI ecosystems without paid cloud API keys:
 
 from __future__ import annotations
 
-import importlib.util
 import ipaddress
 import json
 import math
@@ -37,24 +36,12 @@ if str(BKCODE_RUNTIME_DIR) not in sys.path:
     sys.path.insert(0, str(BKCODE_RUNTIME_DIR))
 from bkcode_runtime.ollama_manager import (
     DEFAULT_URL as BKCODE_OLLAMA_URL,
-    active_ollama_url as bkcode_active_ollama_url,
     ollama_binary as bkcode_ollama_binary,
     qwen_catalog as bkcode_qwen_catalog,
     start_model_pull as bkcode_start_model_pull,
     start_runtime as bkcode_start_ollama,
 )
-from bkcode_runtime.providers import (
-    PROVIDERS as BKCODE_PROVIDERS,
-    cloud_catalog as bkcode_cloud_catalog,
-    first_configured_provider,
-    provider_key_status,
-)
-from bkcode_runtime.autonomous_engine import (
-    get_bkcode_settings,
-    install_rea_runtime,
-    save_bkcode_settings,
-)
-from bkcode_runtime.openhands_adapter import venv_python_path
+from bkcode_runtime.providers import PROVIDERS as BKCODE_PROVIDERS, cloud_catalog as bkcode_cloud_catalog, provider_key_status
 
 from ws_includes.db import get_option, update_option, wsdb
 from ws_includes.formatting import now_iso, slugify
@@ -73,37 +60,23 @@ ALLOWED_DOWNLOAD_HOSTS = {
 
 DEFAULT_AI_SETTINGS: dict[str, Any] = {
     "default_backend": "auto",
-    "default_model": "auto-hybrid",
+    "default_model": "workshop-offline-core",
     "ollama_url": BKCODE_OLLAMA_URL,
     "openai_local_url": "http://127.0.0.1:8080/v1",
-    "offline_only": False,
-    "cloud_enabled": True,
+    "offline_only": True,
+    "cloud_enabled": False,
     "model_team_enabled": False,
     "model_team_members": [],
     "cloud_provider": "openrouter",
     "temperature": 0.4,
-    "max_tokens": 2048,
+    "max_tokens": 1024,
     "system_prompt": (
-        "You are BKCode Autonomous Engineer inside Workshop Studio, supporting both offline local "
-        "runtimes and online cloud providers. Reply clearly in the user's language (Bengali or English)."
+        "You are Workshop AI Studio, an offline open-source engineering, content, and code assistant. "
+        "Reply clearly in the user's language (Bengali or English) with accurate, practical answers."
     ),
 }
 
 OPEN_SOURCE_MODEL_CATALOG: list[dict[str, Any]] = [
-    {
-        "id": "auto-hybrid",
-        "name": "BKCode Auto Hybrid (Offline + Online)",
-        "family": "BKCode Autonomous",
-        "backend": "auto",
-        "category": "instant",
-        "params": "Hybrid Engine",
-        "ram_gb": "0.1 GB+",
-        "license": "GPL-2.0 / Built-in",
-        "languages": "English, Bengali, Full-Stack Code",
-        "summary": "Automatically uses local Ollama/OpenHands when offline, or online cloud LLMs when configured, with deterministic Python autonomous fallback.",
-        "ollama_tag": "",
-        "gguf_url": "",
-    },
     {
         "id": "workshop-offline-core",
         "name": "Workshop Offline Core (Built-in Python)",
@@ -506,12 +479,7 @@ def detect_ai_engines(probe_network: bool = True) -> dict[str, Any]:
     if probe_network and cfg["ollama_url"].rstrip("/") == BKCODE_OLLAMA_URL and ollama_bin:
         bkcode_start_ollama(wait_seconds=3.0)
     if probe_network:
-        probe_ol_url = cfg["ollama_url"]
-        ok, _, data = _http_json(f"{probe_ol_url}/api/tags", timeout=0.8)
-        if not ok:
-            alt_url = bkcode_active_ollama_url()
-            if alt_url != probe_ol_url:
-                ok, _, data = _http_json(f"{alt_url}/api/tags", timeout=0.8)
+        ok, _, data = _http_json(f"{cfg['ollama_url']}/api/tags", timeout=0.8)
         if ok and isinstance(data, dict):
             ollama_online = True
             for m in data.get("models", []):
@@ -532,17 +500,7 @@ def detect_ai_engines(probe_network: bool = True) -> dict[str, Any]:
 
     gguf_files = list_local_gguf_models()
     bkcode_dir = Path(__file__).resolve().parents[1] / "BK Code"
-    has_oh_pkg = False
-    try:
-        has_oh_pkg = bool(importlib.util.find_spec("openhands") and importlib.util.find_spec("openhands.sdk"))
-    except Exception:
-        has_oh_pkg = False
-    openhands_available = bool(
-        has_oh_pkg
-        or venv_python_path() is not None
-        or (bkcode_dir / ".venv" / "Lib" / "site-packages" / "openhands" / "sdk" / "__init__.py").is_file()
-        or any((bkcode_dir / ".venv" / "lib").glob("python*/site-packages/openhands/sdk/__init__.py"))
-    )
+    openhands_sdk = bkcode_dir / ".venv" / "Lib" / "site-packages" / "openhands" / "sdk" / "__init__.py"
     try:
         from bkcode_runtime.rea_bridge import rea_status
 
@@ -550,16 +508,13 @@ def detect_ai_engines(probe_network: bool = True) -> dict[str, Any]:
     except Exception:
         rea_info = {"available": False, "node": "", "version": ""}
 
-    online_provider = first_configured_provider()
-    bk_cfg = get_bkcode_settings()
-
     return {
         "offline_core": {
-            "label": "BKCode Autonomous Core (Offline + Online)",
+            "label": "Workshop Offline Core (Pure Python)",
             "available": True,
             "online": True,
-            "models": ["auto-hybrid", "workshop-offline-core"],
-            "note": f"Mode: {'Strict Offline' if cfg.get('offline_only') else 'Hybrid (Offline + Online)'} · Max turns: {bk_cfg.get('max_agent_turns', 12)}",
+            "models": ["workshop-offline-core"],
+            "note": "Always active with 0 dependencies. Indexes CMS + public_html locally.",
         },
         "ollama": {
             "label": "Ollama Local Runtime",
@@ -592,8 +547,8 @@ def detect_ai_engines(probe_network: bool = True) -> dict[str, Any]:
         },
         "openhands": {
             "label": "OpenHands Agent SDK",
-            "available": openhands_available,
-            "online": openhands_available,
+            "available": openhands_sdk.is_file(),
+            "online": openhands_sdk.is_file(),
             "note": "Model reasoning via OpenHands; Workshop tools retain file approval and path safeguards.",
         },
         "rea": {
@@ -601,12 +556,6 @@ def detect_ai_engines(probe_network: bool = True) -> dict[str, Any]:
             "available": bool(rea_info.get("available")),
             "online": bool(rea_info.get("available")),
             "note": f"REA {rea_info.get('version') or 'not installed'} · scoped JS/Electron and artifact analysis",
-        },
-        "cloud_online": {
-            "label": "Cloud API Providers (Online Mode)",
-            "available": bool(online_provider),
-            "online": bool(online_provider and cfg.get("cloud_enabled") and not cfg.get("offline_only")),
-            "note": f"Configured: {online_provider[0]}/{online_provider[1]}" if online_provider else "No cloud API key set in server env (offline mode active)",
         },
         "gguf_files": gguf_files,
     }
@@ -626,7 +575,7 @@ def list_available_models(probe_network: bool = True) -> list[dict[str, Any]]:
         item = dict(m)
         mid = item["id"]
         seen.add(mid)
-        if mid in ("auto-hybrid", "workshop-offline-core"):
+        if mid == "workshop-offline-core":
             item["installed"] = True
             item["runtime_ready"] = True
         elif item.get("ollama_tag") in installed_ollama or mid in installed_ollama:
@@ -646,31 +595,6 @@ def list_available_models(probe_network: bool = True) -> list[dict[str, Any]]:
             out.append(item)
 
     if not cfg.get("offline_only") and cfg.get("cloud_enabled"):
-        configured_flagship = [
-            ("anthropic/claude-sonnet-4-20250514", "Claude Sonnet 4", "Anthropic Claude", "anthropic", "ANTHROPIC_API_KEY"),
-            ("openai_api/gpt-4o", "GPT-4o (ChatGPT)", "OpenAI Official", "openai_official", "OPENAI_API_KEY"),
-            ("gemini/gemini-2.5-flash", "Gemini 2.5 Flash", "Google Gemini", "gemini", "GEMINI_API_KEY"),
-            ("deepseek/deepseek-chat", "DeepSeek V3 Chat", "DeepSeek API", "deepseek", "DEEPSEEK_API_KEY"),
-        ]
-        for cid, cname, cfam, cback, cenv in configured_flagship:
-            if cid not in seen and os.environ.get(cenv, "").strip():
-                seen.add(cid)
-                out.append({
-                    "id": cid,
-                    "name": cname,
-                    "family": f"Cloud · {cfam}",
-                    "backend": cback,
-                    "category": "cloud-flagship",
-                    "params": "Hosted",
-                    "ram_gb": "Cloud",
-                    "license": "Commercial API",
-                    "languages": "English, Bengali, Full-Stack Code",
-                    "summary": "Direct cloud API flagship authenticated via server environment key.",
-                    "ollama_tag": "",
-                    "gguf_url": "",
-                    "installed": True,
-                    "runtime_ready": True,
-                })
         for cloud_model in bkcode_cloud_catalog():
             if not cloud_model.get("open_weight_hint"):
                 continue
@@ -1385,71 +1309,15 @@ def handle_ai_rest_api(
             return 403, {"ok": False, "error": "Administrator privileges required for local workspace agent."}
         from ws_includes.ai_agent import run_agent_task
         data = body_data or {}
-        raw_sid = str(data.get("session_id", "0") or "0").strip()
         res = run_agent_task(
             prompt=str(data.get("prompt", "")),
             project_scope=str(data.get("project_scope", "")),
             approval_mode=str(data.get("approval_mode", "ask")),
-            model_id=str(data.get("model", "") or data.get("model_id", "")),
+            model_id=str(data.get("model", "")),
             backend=str(data.get("backend", "auto")),
-            session_id=int(raw_sid) if raw_sid.isdigit() else 0,
             user_id=int(rest_user.get("ID", 0)),
         )
         return (200 if res.get("ok") else 400), res
-
-    if sub == "/agent/start" and method == "POST":
-        if not rest_user or not current_user_can(rest_user, "manage_options"):
-            return 403, {"ok": False, "error": "Administrator privileges required for local workspace agent."}
-        from ws_includes.ai_agent import start_agent_task
-        data = body_data or {}
-        raw_sid = str(data.get("session_id", "0") or "0").strip()
-        res = start_agent_task(
-            prompt=str(data.get("prompt", "")),
-            project_scope=str(data.get("project_scope", "")),
-            approval_mode=str(data.get("approval_mode", "ask")),
-            model_id=str(data.get("model", "") or data.get("model_id", "")),
-            backend=str(data.get("backend", "auto")),
-            session_id=int(raw_sid) if raw_sid.isdigit() else 0,
-            user_id=int(rest_user.get("ID", 0)),
-        )
-        return (200 if res.get("ok") else 400), res
-
-    if sub == "/agent/status" and method == "GET":
-        if not rest_user or not current_user_can(rest_user, "manage_options"):
-            return 403, {"ok": False, "error": "Administrator privileges required."}
-        from ws_includes.ai_agent import get_agent_run, get_session_runs
-        raw_rid = str(query.get("run_id", "0") or "0").strip()
-        if not raw_rid.isdigit() or int(raw_rid) <= 0:
-            return 400, {"ok": False, "error": "Valid run_id required."}
-        run_obj = get_agent_run(int(raw_rid))
-        if not run_obj:
-            return 404, {"ok": False, "error": "Run not found."}
-        uid = int(rest_user.get("ID", 0))
-        if int(run_obj.get("user_id") or 0) not in (0, uid):
-            return 403, {"ok": False, "error": "Access denied for this agent run."}
-        sess_id = int(run_obj.get("session_id") or run_obj["id"])
-        return 200, {
-            "ok": True,
-            "run": run_obj,
-            "session_runs": get_session_runs(sess_id),
-        }
-
-    if sub == "/agent/cancel" and method == "POST":
-        if not rest_user or not current_user_can(rest_user, "manage_options"):
-            return 403, {"ok": False, "error": "Administrator privileges required."}
-        from ws_includes.ai_agent import cancel_agent_run, get_agent_run
-        data = body_data or {}
-        raw_rid = str(data.get("run_id", "0") or "0").strip()
-        if not raw_rid.isdigit() or int(raw_rid) <= 0:
-            return 400, {"ok": False, "error": "Valid run_id required."}
-        run_obj = get_agent_run(int(raw_rid))
-        if not run_obj:
-            return 404, {"ok": False, "error": "Run not found."}
-        uid = int(rest_user.get("ID", 0))
-        if int(run_obj.get("user_id") or 0) not in (0, uid):
-            return 403, {"ok": False, "error": "Access denied."}
-        ok_c, msg_c = cancel_agent_run(int(raw_rid))
-        return (200 if ok_c else 400), {"ok": ok_c, "message": msg_c}
 
     if sub == "/agent/approve" and method == "POST":
         if not rest_user or not current_user_can(rest_user, "manage_options"):
